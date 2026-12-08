@@ -18,7 +18,8 @@
 
 InkFrame 是一个面向 AI 影视创作的桌面工作站。节点画布让你把 prompt → 图片 → 视频串成一条链，
 接到真实的 provider —— DashScope（Wanx）、Kling、Gemini 等 9 款内置 —— 而每一个工程文件和 API Key
-都留在**你自己的磁盘**上。无需云账号，不上传，不绑定 SaaS。
+都留在**你自己的磁盘**上。无需云账号，不上传，不绑定 SaaS。也可以从剧本开始：AI 导演（Claude）
+把剧本拆成镜头交你审，镜头链能按序列连播，并导出为 mp4。
 
 <p align="center">
   <img src="docs/media/hero-canvas.png" alt="InkFrame 节点画布——prompt、provider 配置与真实生成的电影感画面" width="100%">
@@ -32,7 +33,10 @@ InkFrame 是一个面向 AI 影视创作的桌面工作站。节点画布让你�
 ## 为什么是 InkFrame
 
 - **本地优先** —— 工程数据存在本机的嵌入式 PostgreSQL；Key 落到系统 Keychain / 凭据管理器，不以明文 `.env` 存储。
-- **节点画布** —— 可视化编排镜头：拖入文本 / 图片 / 视频节点，连线后，生成任务沿图依次执行并实时显示进度。
+- **节点画布** —— 可视化编排镜头：拖入文本 / 图片 / 视频节点，连线后，生成任务沿图依次执行并实时显示进度。风格泳道、框选、撤销 / 重做、右键与 Tab 菜单、⌘K 命令面板，大画布也好管理。
+- **从剧本到序列** —— 粘贴剧本即可拆成镜头链（按规则拆，或交给 AI 导演拆），每镜带景别、机位角度、运镜和时长；整条链可在序列视图里从头连播，并经 ffmpeg 导出为 mp4。
+- **AI 导演（Claude）** —— Claude 给出拆镜方案，你改过、确认后才写进画布。每一次模型请求和人工决定都记进只追加的事件日志，每个会话的 token 用量与费用可查。
+- **角色一致性** —— 角色带参考图存进角色库、挂到镜头上；本机参考库（姿势 / 人像 / 服装）一键当参考。批量变体、take 历史、按节点预估费用都已内置。
 - **多 Provider** —— 在同一个工程里混搭不同厂商的图像/视频模型。新增一个 provider 只需写一个文件（见 [`docs/PROVIDER-API.md`](docs/PROVIDER-API.md)）。
 - **一份代码，两个桌面** —— 单份 Dart/Flutter 源码同时支持 macOS 与 Windows，无边框中性灰桌面 UI，单一琥珀强调色。
 - **离线开发模式** —— 内置 fake provider，无需消耗 API 配额即可运行完整应用并调试画布。
@@ -41,9 +45,11 @@ InkFrame 是一个面向 AI 影视创作的桌面工作站。节点画布让你�
 
 ```mermaid
 flowchart LR
-    A["文本 / Prompt 节点"] --> B["图片节点<br/>(Wanx · Gemini)"]
+    S["剧本"] --> AI["AI 导演<br/>(Claude)"]
+    AI -->|"你确认"| A
+    A["镜头 / Prompt 节点"] --> B["图片节点<br/>(Wanx · Gemini)"]
     B --> C["视频节点<br/>(Kling · Wanx i2v)"]
-    C --> D["分镜 / 导出"]
+    C --> D["序列 / 导出 mp4"]
     subgraph Local["你的机器"]
       DB[("嵌入式<br/>PostgreSQL")]
       KEY["系统 Keychain"]
@@ -67,6 +73,7 @@ flowchart LR
 | OpenAI GPT-Image（`gpt-image-2`） | image | 已实现 |
 | Stability Stable Image Core | image | 已实现 |
 | OpenAI 兼容自定义端点（`custom_providers.json`） | image | 已实现 |
+| Claude（Anthropic） | LLM —— AI 导演（剧本 → 镜头） | 已实现 |
 | Stable Diffusion (本地 ComfyUI) | image | Help wanted |
 | OpenAI DALL·E 3（专用接入） | image | Help wanted |
 | Runway Gen-3 / Gen-4 | video | Help wanted |
@@ -89,7 +96,7 @@ INKFRAME_FAKE_PROVIDERS=1 \
 flutter run -d macos
 ```
 
-接入真实服务时，移除 `INKFRAME_FAKE_PROVIDERS`，并在 **Settings → Providers** 中配置 Key。Key 存储于 Keychain / 凭据管理器。
+接入真实服务时，移除 `INKFRAME_FAKE_PROVIDERS`，并在 **设置 → API 密钥** 中配置 Key（填了 Claude Key 才能用 AI 导演）。Key 存储于 Keychain / 凭据管理器。
 
 ```bash
 flutter analyze              # 0 warning（CI 使用 --fatal-infos）
@@ -101,13 +108,15 @@ flutter test --tags pg       # 真 PG 集成测试（需 TEST_PG_URL，未设自
 
 ## 技术栈
 
-Flutter（桌面）· Riverpod（状态 + DI）· Freezed（不可变模型）· 嵌入式 PostgreSQL（`postgres`）· `dio`（provider HTTP）· `flutter_secure_storage`（密钥）· `media_kit`（视频播放 + 首帧抽帧）· `window_manager`（无边框窗口）。
+Flutter（桌面）· Riverpod（状态 + DI）· Freezed（不可变模型）· 嵌入式 PostgreSQL（`postgres`）· `dio`（provider HTTP、Claude Messages API 流式）· `flutter_secure_storage`（密钥）· `media_kit`（视频播放 + 首帧抽帧）· `window_manager`（无边框窗口）。
 
 ## 状态
 
-**Alpha**（`v0.1.0-alpha.11`）。单份 Dart 代码同时发布 macOS 与 Windows。M1（可用）与
-M2（创作者核心需求：角色一致性、批量变体、预设库、成本估算）已完成、CI 全绿；M3 四方向
-首切片进行中（分镜 / 自定义 Provider / 画廊 / 视频导出）。剩余 beta 缺口见
+**Alpha**。最新发布版 `v0.1.0-alpha.11`，`main` 已领先它很多。单份 Dart 代码同时发布 macOS 与
+Windows。M1（可用）与 M2（创作者核心需求：角色一致性、批量变体、预设库、成本估算）已完成。
+alpha.11 之后 `main` 新增：重做的工作区（常驻标签、画布左栏、浮动工具条、通知、首启向导）、
+带镜头语言的剧本拆镜导入、序列视图与交付面板、画布编辑（撤销 / 重做、框选、风格泳道、媒体导入）、
+本机参考库，以及 AI 导演首切片（Claude 剧本 → 镜头）。下一步是逐镜的 AI 写提示词与审片。剩余 beta 缺口见
 [docs/BOARD.md](docs/BOARD.md)；已发布与待办见 [ROADMAP.md](ROADMAP.md)。
 
 ## 目录速览
