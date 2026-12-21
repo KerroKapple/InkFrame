@@ -11,10 +11,39 @@
 // 关键陷阱：`NodeRepository.listByCanvas` 的 ORDER BY 是
 // `z_index ASC, created_at ASC`，**主序是 z_index**——用户把某个节点拖到最上层
 // 就会改变它在列表里的位置。所以「取最新」绝不能取候选里的列表序末位，必须
-// 按 created_at 比。这条是卡面点名的坑，本文件的存在意义就是把它收敛到一处。
+// 按 created_at 比。判据与数据入边共用 core 的 currentTakeFor。
 
+import '../../../core/graph/input_resolver.dart';
 import '../models/canvas_node.dart';
 import '../models/canvas_node_take.dart';
+
+/// 保留原节点，供画布筛选和返回。
+class CanvasInputNode extends InputNode {
+  CanvasInputNode(this.node)
+      : super(
+          id: node.id,
+          isResult: node.role == NodeRole.result,
+          sourceNodeId: node.sourceNodeId,
+          createdAt: node.createdAt,
+          pinnedResultId: node.pinnedResultId,
+          imageUrl: node.imageUrl,
+          videoUrl: node.videoUrl,
+          text: _textOf(node),
+        );
+
+  final CanvasNode node;
+
+  static String? _textOf(CanvasNode node) {
+    if (node.type != CanvasNodeType.text) return null;
+    final text = node.textContent?.trim();
+    return text == null || text.isEmpty ? node.label.trim() : text;
+  }
+}
+
+// 只为本组建视图，避免逐镜查找时反复解析整张画布的 type_config。
+Iterable<CanvasInputNode> _viewsFor(String id, List<CanvasNode> nodes) => nodes
+    .where((n) => n.id == id || n.sourceNodeId == id)
+    .map(CanvasInputNode.new);
 
 /// 取 [sourceNodeId] 名下的全部 result 产物，**新→旧**排序。
 ///
@@ -22,27 +51,18 @@ import '../models/canvas_node_take.dart';
 /// （图片看 image_url、视频看 video_url，两者都空视为「生成中/失败」的占位节点）。
 /// [accept] 可再收窄（EX-1′ 只要 video）。
 ///
-/// 时间戳缺失的排在有时间戳的之后，组内保持**候选列表原序**——本地乐观新增
+/// 时间戳缺失的排在有时间戳的之后，组内按**候选列表逆序**——本地乐观新增
 /// 的节点尚未落库、天然没有 created_at，这条路径要能出确定结果。
 List<CanvasNode> resultsFor({
   required String sourceNodeId,
   required List<CanvasNode> nodes,
   bool Function(CanvasNode node)? accept,
-}) {
-  final stamped = <CanvasNode>[];
-  final unstamped = <CanvasNode>[];
-  for (final n in nodes) {
-    if (n.role != NodeRole.result) continue;
-    if (n.sourceNodeId != sourceNodeId) continue;
-    if (n.imageUrl == null && n.videoUrl == null) continue;
-    if (accept != null && !accept(n)) continue;
-    (n.createdAt == null ? unstamped : stamped).add(n);
-  }
-  // 稳定排序：createdAt 相同的保持候选列表原序。
-  stamped.sort((a, b) => b.createdAt!.compareTo(a.createdAt!));
-  // 全缺时间戳时「最新」= 候选列表序末位，故这一组整体反转。
-  return <CanvasNode>[...stamped, ...unstamped.reversed];
-}
+}) =>
+    takesFor<CanvasInputNode>(
+      sourceNodeId: sourceNodeId,
+      nodes: _viewsFor(sourceNodeId, nodes),
+      accept: accept == null ? null : (n) => accept(n.node),
+    ).map((n) => n.node).toList();
 
 /// 取 [sourceNodeId] 的**当前 take**：固定的（仍在 [resultsFor] 的候选里）?? 最新的；
 /// 没有产物则 null。没有固定时就是 [resultsFor] 的头一个。
@@ -60,26 +80,10 @@ CanvasNode? currentResultFor({
   required List<CanvasNode> nodes,
   bool Function(CanvasNode node)? accept,
   String? pinnedResultId,
-}) {
-  final List<CanvasNode> all = resultsFor(
-    sourceNodeId: sourceNodeId,
-    nodes: nodes,
-    accept: accept,
-  );
-  if (all.isEmpty) return null;
-  final String? pin = pinnedResultId ?? _configPinOf(sourceNodeId, nodes);
-  if (pin != null) {
-    for (final CanvasNode n in all) {
-      if (n.id == pin) return n;
-    }
-  }
-  return all.first;
-}
-
-/// [nodes] 里 id == [sourceNodeId] 的配置节点固定的产物 id；找不到配置节点 / 没固定为 null。
-String? _configPinOf(String sourceNodeId, List<CanvasNode> nodes) {
-  for (final CanvasNode n in nodes) {
-    if (n.id == sourceNodeId && n.role == NodeRole.config) return n.pinnedResultId;
-  }
-  return null;
-}
+}) =>
+    currentTakeFor<CanvasInputNode>(
+      sourceNodeId: sourceNodeId,
+      nodes: _viewsFor(sourceNodeId, nodes),
+      accept: accept == null ? null : (n) => accept(n.node),
+      pinnedResultId: pinnedResultId,
+    )?.node;

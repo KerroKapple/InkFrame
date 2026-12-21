@@ -4,11 +4,21 @@
 // 与下游连线跟随的数据底座：不拿 jobs 行当快照——jobs 30 天 / 按画布上限会被清。
 // 不算「输入变了」的东西不进快照：改名、位置、层级、批量张数（batch_size）。
 // 契约（GenInputSource / stripUnmappedGenInputs）在 core/models/gen_inputs.dart，这里再导出。
+import '../../../core/graph/input_resolver.dart';
 import '../../../core/models/gen_inputs.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../../../core/models/shot_language.dart';
 
 export '../../../core/models/gen_inputs.dart' show GenInputSource, stripUnmappedGenInputs;
+
+/// image_url 相对画布，快照相对项目，跨平台统一用正斜杠。
+GenInputSource snapshotImageSource(ResolvedImage image, {required String canvasId}) =>
+    GenInputSource.resolved(
+      sourceNodeId: image.sourceNodeId,
+      role: image.role.wire,
+      resolvedResultId: image.resolvedResultId,
+      resolvedPath: 'canvases/$canvasId/${image.storedPath.replaceAll(r'\', '/')}',
+    );
 
 /// 从配置节点 type_config 原样拷进快照的键：运镜 + 镜头语言四键。
 const List<String> _copiedConfigKeys = <String>[
