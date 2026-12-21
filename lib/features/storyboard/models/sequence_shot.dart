@@ -33,6 +33,7 @@ class SequenceShot {
     this.canvasId,
     this.thumbnailRelativePath,
     this.artifactNodeId,
+    this.memberConfigIds = const <String>{},
     this.width,
     this.height,
   });
@@ -64,11 +65,11 @@ class SequenceShot {
 
   /// 贡献这一镜产物的 **result 节点 id**；无产物为 null。
   ///
-  /// 为什么不让下游自己从 [nodeId] 反查：sequence_builder 会把后继 config 的产物
-  /// 「借」给前面的 shot（见该文件头注），借来的产物挂在**别人**名下，
-  /// `currentResultFor(sourceNodeId: shot.nodeId)` 查不到。P6 交付要按镜取
-  /// provider / seed / 提示词 / 像素尺寸，必须有这条回指。
+  /// 借来的产物可能挂在其他配置下。
   final String? artifactNodeId;
+
+  /// 用首帧视频替换静帧时，记录图像和视频配置。
+  final Set<String> memberConfigIds;
 
   /// 产物像素宽高（视频由 XM-1 抽帧探针写入 type_config）。
   /// **抽帧失败时这两个字段就是缺的**——缺了算「未知」，不等于不一致（P6 画幅检查口径）。
@@ -90,6 +91,7 @@ class SequenceShot {
           canvasId == other.canvasId &&
           thumbnailRelativePath == other.thumbnailRelativePath &&
           artifactNodeId == other.artifactNodeId &&
+          setEquals(memberConfigIds, other.memberConfigIds) &&
           width == other.width &&
           height == other.height;
 
@@ -104,6 +106,7 @@ class SequenceShot {
         canvasId,
         thumbnailRelativePath,
         artifactNodeId,
+        Object.hashAllUnordered(memberConfigIds),
         width,
         height,
       );

@@ -111,6 +111,10 @@ class GalleryIndex {
         for (final SequenceShot s in buildSequence(nodes: nodes, edges: edges))
           if (members.contains(s.nodeId)) s,
       ];
+      // 镜头用到的首帧视频没有叙事边，也算已入链（与 SequenceLens.unchainedCount 同口径）。
+      for (final SequenceShot s in sequence[c.id]!) {
+        members.addAll(s.memberConfigIds);
+      }
     }
     return GalleryIndex._(chain, sequence);
   }

@@ -288,7 +288,7 @@ lib/
 │   ├── storyboard/                    # Script in, sequence out — paste a script into a shot chain (SB-1/SB-2), play the chain end to end (SB-6)
 │   │   ├── models/                    # sequence_shot.dart (what each shot shows, and for how long) + shot_draft.dart（ShotDraft：规则拆分与 AI 拆分共用的草稿；可选景别 / 机位 / 运镜 / 时长）
 │   │   ├── providers/                 # script_import_controller.dart (ShotDrafts → shot chain in ONE transaction; failure leaves no residue; returns node ids; 草稿带镜头语言时写进 shot 节点现有 type_config 键 shot_size / camera_angle / camera / duration_ms，规则草稿只有 shot_notes)
-│   │   ├── util/                      # sequence_builder.dart (nodes+edges → playlist) + script_splitter.dart (SB-1 rule-based, no LLM); both pure
+│   │   ├── util/                      # shot_sources.dart（每一镜放哪个产物的唯一判据：借后继配置的产物 + 首帧连线做出的视频替换静帧；序列与导出顺序共用）+ sequence_builder.dart (nodes+edges → playlist) + script_splitter.dart (SB-1 rule-based, no LLM); all pure
 │   │   └── widgets/                   # script_import_dialog.dart (paste + strategy〔空行 / 每行 / AI 拆分——无 Claude Key 置灰〕 + live preview；AI 模式预览区是 director/widgets/ai_storyboard_panel.dart); the old sequence_preview_dialog moved into features/sequence (P2)
 │   ├── sequence/                      # 序列视图（P2，Timeline 稿）：只读序列 lens 常驻在序列标签——叙事链 320 | 节目监视器 | 交付占位 320；序列区 300（时间尺 / 场次标记 / V1 只读轨 / 播放头）
 │   │   ├── models/                    # sequence_lens.dart (buildSequenceLens: shots + startsMs + totalMs + 场次标记由链上 shot 节点推 + 未入链计数；locate / globalMs 纯函数)

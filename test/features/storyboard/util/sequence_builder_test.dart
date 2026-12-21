@@ -56,6 +56,24 @@ CanvasNode _imageResult(
       typeConfig: <String, Object?>{'image_url': url ?? '$id.png'},
     );
 
+CanvasNode _videoConfig(String id, {String? pinned}) => CanvasNode(
+      id: id,
+      label: id,
+      type: CanvasNodeType.video,
+      canvasId: 'c1',
+      typeConfig: <String, Object?>{'pinned_result_id': ?pinned},
+    );
+
+CanvasEdge _frame(String from, String to, {EdgeRole role = EdgeRole.firstFrame}) =>
+    CanvasEdge(
+      id: '$from-$to',
+      canvasId: 'c1',
+      sourceNodeId: from,
+      targetNodeId: to,
+      edgeType: EdgeType.data,
+      role: role,
+    );
+
 CanvasNode _videoResult(
   String id, {
   required String source,
@@ -89,6 +107,153 @@ CanvasEdge _narr(String id, String s, String t, {int sortOrder = 0}) =>
 List<String> _ids(List<SequenceShot> s) => s.map((e) => e.nodeId).toList();
 
 void main() {
+  group('首帧视频', () {
+    final still = [
+      _imageConfig('c', pinned: 'old'),
+      _imageResult('old', source: 'c', createdAt: DateTime.utc(2024)),
+      _imageResult('new', source: 'c', createdAt: DateTime.utc(2025)),
+    ];
+
+    for (final from in ['c', 'old', 'new']) {
+      test('借图后从 $from 接视频，只播固定的成片一次', () {
+        final seq = buildSequence(
+          nodes: [
+            _shot('s', notes: 'dawn', durationMs: 5000),
+            ...still,
+            _videoConfig('v', pinned: 'pin'),
+            _videoResult('pin', source: 'v', durationMs: 8123, createdAt: DateTime.utc(2024)),
+            _videoResult('latest', source: 'v', createdAt: DateTime.utc(2025)),
+          ],
+          edges: [_narr('e', 's', 'c'), _frame(from, 'v')],
+        );
+        expect(_ids(seq), ['s']);
+        expect(seq.single.kind, SequenceArtifactKind.video);
+        expect(seq.single.artifactNodeId, 'pin');
+        expect(seq.single.relativePath, 'pin.mp4');
+        expect(seq.single.durationMs, 8123);
+        expect(seq.single.notes, 'dawn');
+      });
+    }
+
+    test('自有图按当前首帧、当前视频时间、配置 id 依次择优', () {
+      final nodes = [
+        ...still,
+        _shot('end', notes: 'end'),
+        _videoConfig('other'),
+        _videoResult('recent', source: 'other', createdAt: DateTime.utc(2026)),
+        _videoConfig('p', pinned: 'pin'),
+        _videoResult('pin', source: 'p', createdAt: DateTime.utc(2023)),
+        _videoResult('unused', source: 'p', createdAt: DateTime.utc(2027)),
+        _videoConfig('b'),
+        _videoResult('b1', source: 'b', createdAt: DateTime.utc(2025)),
+        _videoConfig('a'),
+        _videoResult('z1', source: 'a', createdAt: DateTime.utc(2025)),
+      ];
+      final edges = [
+        _narr('e', 'c', 'end'),
+        _frame('new', 'other'),
+        _frame('c', 'p'),
+        _frame('c', 'b'),
+        _frame('old', 'a'),
+        _frame('new', 'a'),
+      ];
+      for (final order in [edges, edges.reversed.toList()]) {
+        final seq = buildSequence(nodes: nodes, edges: order);
+        expect(seq.first.nodeId, 'c');
+        expect(seq.first.artifactNodeId, 'z1');
+        expect(_ids(seq), isNot(contains('a')));
+      }
+    });
+
+    test('链上视频自成一镜，两个关键帧争用的链外视频归前镜', () {
+      final seq = buildSequence(
+        nodes: [
+          ...still,
+          _imageConfig('d'),
+          _imageResult('d1', source: 'd'),
+          _videoConfig('v'),
+          _videoResult('clip', source: 'v', createdAt: DateTime.utc(2024)),
+          _videoConfig('own'),
+          _videoResult('own1', source: 'own', createdAt: DateTime.utc(2025)),
+        ],
+        edges: [
+          _narr('e1', 'c', 'd'),
+          _narr('e2', 'd', 'own'),
+          _frame('c', 'own'),
+          _frame('d', 'v'),
+          _frame('c', 'v'),
+        ],
+      );
+      expect(_ids(seq), ['c', 'd', 'own']);
+      expect(seq.map((s) => s.artifactNodeId), ['clip', 'd1', 'own1']);
+    });
+
+    test('纯环按位置兜底时，先遇到的视频也只播一次，有时间戳的优先', () {
+      final seq = buildSequence(
+        nodes: [
+          ...still,
+          _shot('end', x: 100),
+          _videoResult('end1', source: 'end'),
+          _videoConfig('v').copyWith(position: const Offset(-100, 0)),
+          _videoResult('clip', source: 'v', createdAt: DateTime.utc(2024)),
+          _videoConfig('a').copyWith(position: const Offset(200, 0)),
+          _videoResult('undated', source: 'a'),
+        ],
+        edges: [
+          _narr('e1', 'c', 'end'),
+          _narr('e2', 'end', 'c'),
+          _frame('c', 'a'),
+          _frame('c', 'v'),
+        ],
+      );
+      expect(_ids(seq), ['c', 'end', 'a']);
+      expect(seq.map((s) => s.artifactNodeId), ['clip', 'end1', 'undated']);
+    });
+
+    test('未完成、跨画布、非首帧和间接连接都不抢镜，已有视频不替换', () {
+      final nodes = [
+        ...still,
+        _shot('video'),
+        _videoResult('original', source: 'video'),
+        _videoConfig('busy'),
+        _videoResult('pending', source: 'busy').copyWith(typeConfig: const {}),
+        _imageConfig('middle'),
+        _imageResult('mid', source: 'middle'),
+        _videoConfig('foreign').copyWith(canvasId: 'c2'),
+        _videoResult('far', source: 'foreign').copyWith(canvasId: 'c2'),
+        _videoConfig('wrong'),
+        _videoResult('wrong1', source: 'wrong', createdAt: DateTime.utc(2027)),
+        _videoConfig('v'),
+        _videoResult('clip', source: 'v'),
+      ];
+      final edges = [
+        _narr('e', 'video', 'c'),
+        _frame('video', 'v'),
+        _frame('c', 'busy'),
+        _frame('c', 'missing'),
+        _frame('c', 'foreign'),
+        _frame('c', 'wrong', role: EdgeRole.reference),
+        _frame('old', 'wrong', role: EdgeRole.lastFrame),
+        const CanvasEdge(
+          id: 'generation',
+          canvasId: 'c1',
+          sourceNodeId: 'c',
+          targetNodeId: 'wrong',
+          edgeType: EdgeType.generationSource,
+          role: EdgeRole.firstFrame,
+        ),
+        _frame('c', 'middle'),
+        _frame('mid', 'wrong'),
+      ];
+      expect(buildSequence(nodes: nodes, edges: edges).take(2).map((s) => s.artifactNodeId),
+          ['original', 'old']);
+      final seq = buildSequence(nodes: nodes, edges: [...edges, _frame('new', 'v')]);
+      expect(seq.take(2).map((s) => s.artifactNodeId), ['original', 'clip']);
+      expect(seq.singleWhere((s) => s.nodeId == 'middle').artifactNodeId, 'mid');
+      expect(_ids(seq), isNot(contains('v')));
+    });
+  });
+
   group('buildSequence', () {
     test('空输入 → 空清单', () {
       expect(buildSequence(nodes: const [], edges: const []), isEmpty);

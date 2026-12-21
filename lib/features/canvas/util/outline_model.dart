@@ -3,7 +3,8 @@
 // 分组口径（PR-4 派工单 §3）：
 //   a. 叙事链上的配置节点（role == config）按泳道分组：组序跟泳道 sortOrder，组内按叙事链序。
 //      在链上但不属于任何泳道（laneId 为空 / 泳道已不在）的进「未分泳道」，排在泳道组之后。
-//   b. 不在链上的配置节点进「未入链」，放在最后，按位置 (dx, dy, id) 排、不编号。
+//      镜头用到的首帧视频配置虽无叙事边，也算这一镜的，跟在那一镜后面、同号。
+//   b. 其余不在链上的配置节点进「未入链」，放在最后，按位置 (dx, dy, id) 排、不编号。
 //   空组不出：没有镜头的泳道不画组头，筛选后一个都不匹配的组整组不画。
 //
 // 「在链上」的判据只有一份：[narrativeChainMembers]——narrative 边两端都在节点集里。组内行序是叙事链序
@@ -191,15 +192,27 @@ CanvasOutline buildCanvasOutline({
     );
   }
 
+  // 有镜号但不在链上的，是镜头用到的首帧视频：跟在那一镜的最后一行后面，不进「未入链」。
+  final Map<int, int> lastOrderOfShot = <int, int>{};
+  chainOrder.forEach((String id, int order) {
+    final int? shot = shotNumber[id];
+    if (shot != null && order > (lastOrderOfShot[shot] ?? 0)) lastOrderOfShot[shot] = order;
+  });
+  int orderOf(CanvasNode n) => chainOrder[n.id] ?? lastOrderOfShot[shotNumber[n.id]]!;
+
   final List<CanvasNode> chained = <CanvasNode>[
     for (final CanvasNode n in configs)
-      if (chainOrder.containsKey(n.id)) n,
-  ]..sort((CanvasNode a, CanvasNode b) => chainOrder[a.id]!.compareTo(chainOrder[b.id]!));
+      if (chainOrder.containsKey(n.id) || shotNumber.containsKey(n.id)) n,
+  ]..sort((CanvasNode a, CanvasNode b) {
+      final int byOrder = orderOf(a).compareTo(orderOf(b));
+      if (byOrder != 0) return byOrder;
+      return (chainOrder.containsKey(a.id) ? 0 : 1).compareTo(chainOrder.containsKey(b.id) ? 0 : 1);
+    });
   // 没有边时 orderByNarrativeChain 退化成按 (dx, dy, id) 排——「按位置」借它的口径，不另写比较器。
   final List<CanvasNode> unchained = orderByNarrativeChain(
     nodes: <CanvasNode>[
       for (final CanvasNode n in configs)
-        if (!chainOrder.containsKey(n.id)) n,
+        if (!chainOrder.containsKey(n.id) && !shotNumber.containsKey(n.id)) n,
     ],
     edges: const <CanvasEdge>[],
   );

@@ -8,7 +8,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/models/canvas_node_take.dart';
 import 'package:inkframe/features/export/util/export_order.dart';
+import 'package:inkframe/features/export/util/export_take_selection.dart';
 
 CanvasNode _shot(String id, {double x = 0}) => CanvasNode(
       id: id,
@@ -48,8 +50,106 @@ CanvasEdge _narr(String id, String s, String t) => CanvasEdge(
 
 List<String> _ids(List<CanvasNode> ns) => ns.map((n) => n.id).toList();
 
+CanvasNode _image(String id, String source, int year) => CanvasNode(
+      id: id,
+      label: id,
+      type: CanvasNodeType.image,
+      role: NodeRole.result,
+      canvasId: 'c1',
+      sourceNodeId: source,
+      createdAt: DateTime.utc(year),
+      typeConfig: <String, Object?>{'image_url': '$id.png'},
+    );
+
+CanvasEdge _frame(String source, String target) => CanvasEdge(
+      id: '$source-$target',
+      canvasId: 'c1',
+      sourceNodeId: source,
+      targetNodeId: target,
+      edgeType: EdgeType.data,
+      role: EdgeRole.firstFrame,
+    );
+
 void main() {
   group('orderVideoNodesForExport', () {
+    test('借图的镜位先排选中视频全组，再排备选；移动卡片不改序和默认勾选', () {
+      final nodes = [
+        _shot('s1'),
+        _shot('s2'),
+        _shot('end').copyWith(type: CanvasNodeType.video),
+        _video('end1', source: 'end', createdAt: DateTime.utc(2030)),
+        _shot('c').copyWith(type: CanvasNodeType.image),
+        _image('old', 'c', 2024),
+        _image('now', 'c', 2025),
+        _shot('v').copyWith(
+          type: CanvasNodeType.video,
+          typeConfig: const {'pinned_result_id': 'pin'},
+        ),
+        _video('pin', source: 'v', createdAt: DateTime.utc(2025)),
+        _video('latest', source: 'v', createdAt: DateTime.utc(2026)),
+        _shot('alt').copyWith(type: CanvasNodeType.video),
+        _video('alt1', source: 'alt', createdAt: DateTime.utc(2023)),
+        _video('alt2', source: 'alt', createdAt: DateTime.utc(2024)),
+        _shot('other').copyWith(type: CanvasNodeType.video),
+        _video('other1', source: 'other', createdAt: DateTime.utc(2027)),
+        _shot('loose').copyWith(type: CanvasNodeType.video),
+        _video('loose1', source: 'loose'),
+        _video('orphan', source: 'gone'),
+      ];
+      final edges = [
+        // 深度优先先走到 end，借图的 s1 在 c 之前。
+        _narr('e1', 's1', 's2'),
+        _narr('e2', 's2', 'end'),
+        _narr('e3', 's1', 'c'),
+        _frame('c', 'end'),
+        _frame('old', 'other'),
+        _frame('c', 'alt'),
+        _frame('now', 'v'),
+        _frame('c', 'v'),
+        _frame('c', 'loose').copyWith(role: EdgeRole.lastFrame),
+      ];
+      for (final direction in [1.0, -1.0]) {
+        final moved = [
+          for (final (i, node) in nodes.indexed)
+            node.copyWith(position: Offset(direction * i, 0)),
+        ];
+        final ordered = orderVideoNodesForExport(allNodes: moved, edges: edges);
+        expect(_ids(ordered), [
+          'latest', 'pin', 'alt2', 'alt1', 'other1', 'end1', 'loose1', 'orphan',
+        ]);
+        expect(_ids(ordered), unorderedEquals(_ids(exportableVideoNodes(nodes))));
+        expect(
+          currentTakeNodeIds(ordered, pinnedBySource: pinnedResultIdsBySource(moved)),
+          {'pin', 'alt2', 'other1', 'end1', 'loose1', 'orphan'},
+        );
+      }
+    });
+
+    test('前镜的备选若被后镜选中，跟随后镜且只导出一次', () {
+      final nodes = [
+        _shot('c').copyWith(type: CanvasNodeType.image),
+        _image('c1', 'c', 2024),
+        _shot('middle'),
+        _video('between', source: 'middle'),
+        _shot('d').copyWith(type: CanvasNodeType.image),
+        _image('d1', 'd', 2024),
+        _shot('v').copyWith(type: CanvasNodeType.video),
+        _video('first', source: 'v', createdAt: DateTime.utc(2025)),
+        _shot('shared').copyWith(type: CanvasNodeType.video),
+        _video('last', source: 'shared', createdAt: DateTime.utc(2024)),
+      ];
+      final edges = [
+        _narr('a', 'c', 'middle'),
+        _narr('b', 'middle', 'd'),
+        _frame('c', 'shared'),
+        _frame('c', 'v'),
+        _frame('d', 'shared'),
+        _frame('d', 'v'),
+      ];
+      expect(_ids(orderVideoNodesForExport(allNodes: nodes, edges: edges)),
+          ['first', 'between', 'last']);
+    });
+
     test('无 narrative 边 → 退回 position.x 升序（与旧行为一致）', () {
       final nodes = [
         _shot('s1'),
