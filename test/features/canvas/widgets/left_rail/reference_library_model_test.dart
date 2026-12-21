@@ -267,6 +267,25 @@ void main() {
       expect(r.block, ReferenceAttachBlock.providerNoRefs);
     });
 
+    test('视频已有参考图，参考库按可用模型判断，文本和叙事边不占帧位', () {
+      final r = _plan(
+        item: pose1,
+        nodes: [
+          _config('cfg', type: CanvasNodeType.video),
+          _config('text', type: CanvasNodeType.text),
+          _imported('pic'),
+        ],
+        edges: [
+          _edge('ref', 'pic', 'cfg'),
+          _edge('text', 'text', 'cfg', role: EdgeRole.firstFrame),
+          _edge('story', 'pic', 'cfg', type: EdgeType.narrative, role: EdgeRole.lastFrame),
+        ],
+        lastVideo: 'wanx-t2v',
+      );
+      expect(r.providerId, 'wanx-r2v');
+      expect(r.block, isNull);
+    });
+
     test('视频节点默认 wanx-t2v（不收参考图）⇒ providerNoRefs；图像的上次使用不串给视频', () {
       final r = _plan(
         item: pose1,

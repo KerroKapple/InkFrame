@@ -37,8 +37,8 @@ import '../providers/canvas_lanes_controller.dart';
 import '../providers/canvas_nodes_controller.dart';
 import '../providers/inspector_pending_config.dart';
 import '../providers/inspector_submit_controller.dart';
+import '../providers/node_inputs.dart';
 import '../providers/prompt_presets_controller.dart';
-import '../util/generate_gate.dart';
 import 'characters_section.dart';
 import 'inspector_rows.dart';
 import 'inspector_status_panel.dart';
@@ -67,7 +67,6 @@ String aspectRatioLabel(AspectRatio r) => switch (r) {
 class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
   final TextEditingController _seedCtrl = TextEditingController();
   final TextEditingController _negCtrl = TextEditingController();
-  String? _providerId;
   Resolution? _resolution;
   AspectRatio? _aspect;
   int? _batch;
@@ -90,7 +89,6 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
   @override
   void initState() {
     super.initState();
-    final caps = ref.read(providerCapabilitiesListProvider);
     // 已存 + 本控制器还挂着的本地补丁（写失败等重试时控制器保活、补丁还在）：切走再切回来，初值与提示词条
     // 估价用的是同一份配置（W2 验收 #5）。
     final Map<String, Object?> tc = <String, Object?>{
@@ -99,16 +97,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
     };
 
     final savedResolution = _parseResolution(tc['resolution']);
-    // 默认值链：节点已存 > 上次使用（须仍在能力列表，防自定义 provider 已删）> first——与提示词条判
-    // 「生成」可不可点同一条链（util/generate_gate.dart）。
-    _providerId = resolveConfigProviderId(
-      savedProviderId: tc['provider_id'] as String?,
-      lastUsedProviderId:
-          ref.read(preferencesServiceProvider).current.lastImageProviderId,
-      candidates: configProviderCandidates(CanvasNodeType.image, caps),
-    );
-    final selectedCaps = caps.where((c) => c.providerId == _providerId);
-    final sel = selectedCaps.isNotEmpty ? selectedCaps.first : null;
+    final sel = ref.read(nodeInputsProvider(widget.node)).caps;
     final defaultResolution = sel != null && sel.supportedResolutions.isNotEmpty
         ? sel.supportedResolutions.first
         : null;
@@ -158,23 +147,17 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
     return null;
   }
 
-  ProviderCapabilities? _selectedCaps(List<ProviderCapabilities> all) {
-    if (_providerId == null || all.isEmpty) return null;
-    return all.firstWhere(
-      (c) => c.providerId == _providerId,
-      orElse: () => all.first,
-    );
-  }
-
   void _submit() {
     final prompt = ref.read(inspectorPromptProvider(widget.node)).trim();
-    if (prompt.isEmpty || _providerId == null) return;
-    final selected = _selectedCaps(ref.read(providerCapabilitiesListProvider));
+    final inputs = ref.read(nodeInputsProvider(widget.node));
+    final providerId = inputs.providerId;
+    if (prompt.isEmpty || providerId == null) return;
+    final selected = inputs.caps;
     final seed = int.tryParse(_seedCtrl.text.trim());
     final neg = _negCtrl.text.trim();
     _submitCtrl.submit(<String, Object?>{
       'prompt': prompt,
-      'provider_id': _providerId,
+      'provider_id': providerId,
       if (_resolution != null) 'resolution': _resolution!.name,
       if (selected != null &&
           selected.supportedRatios.isNotEmpty &&
@@ -197,7 +180,9 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
     final prompt = ref.watch(inspectorPromptProvider(widget.node));
     final caps = ref.watch(providerCapabilitiesListProvider);
     final l = context.l10n;
-    final selected = _selectedCaps(caps);
+    final inputs = ref.watch(nodeInputsProvider(widget.node));
+    final providerId = inputs.providerId;
+    final selected = inputs.caps;
     final submitState = ref.watch(
       inspectorSubmitControllerProvider(widget.node.id),
     );
@@ -208,11 +193,9 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
     final NodeCostEstimate? cost = estimateNodeCost(
       node: widget.node,
       capabilities: caps,
-      lastUsedProviderId:
-          ref.read(preferencesServiceProvider).current.lastImageProviderId,
       pending: <String, Object?>{
         'prompt': prompt,
-        'provider_id': _providerId,
+        'provider_id': providerId,
         if (_resolution != null) 'resolution': _resolution!.name,
         'batch_size': _batch ?? 1,
       },
@@ -227,7 +210,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
             InspectorRow(
               label: l.inspectorProviderLabel,
               child: InspectorDropdown<String>(
-                value: _providerId,
+                value: providerId,
                 items: [
                   for (final c in caps)
                     DropdownMenuItem(
@@ -247,7 +230,6 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
                             ? next.supportedRatios.first
                             : null;
                         setState(() {
-                          _providerId = v;
                           _resolution = newResolution;
                           _aspect = newAspect;
                           _batch = 1;
@@ -445,12 +427,10 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
         Padding(
           padding: const EdgeInsets.all(InkSpacing.s12),
           child: InspectorStatusBinding(
-            nodeId: widget.node.id,
-            providerId: _providerId,
+            node: widget.node,
+            providerId: providerId,
             promptEmpty: prompt.trim().isEmpty,
             generateLabel: l.inspectorGenerate,
-            disabledEmptyPromptText: l.inspectorGenerateDisabledEmptyPrompt,
-            disabledNoKeyText: l.inspectorGenerateDisabledNoKey,
             onSubmit: _submit,
             costEstimate: cost,
           ),

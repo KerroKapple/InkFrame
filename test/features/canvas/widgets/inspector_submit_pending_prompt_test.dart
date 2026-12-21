@@ -13,6 +13,7 @@ import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/di/secure_storage.dart';
 import 'package:inkframe/core/interfaces/job_repository.dart';
 import 'package:inkframe/core/models/job_status.dart';
+import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_lanes_controller.dart';
@@ -96,21 +97,31 @@ void main() {
     WidgetTester tester,
     CanvasNodeType type, {
     String prompt = 'a cat',
+    bool connectImage = false,
     List<Override> overrides = const <Override>[],
   }) async {
     final image = type == CanvasNodeType.image;
-    final caps = image ? fakeImageCapabilities() : fakeVideoCapabilities();
+    final caps = image
+        ? fakeImageCapabilities(maxRefImages: connectImage ? 1 : 0)
+        : fakeVideoCapabilities(supportsFirstFrame: connectImage);
     provider = FakeProvider(
       capabilities: caps,
       statuses: const <JobStatus>[JobStatus.success(remoteUrls: <String>[])],
     );
-    final registry = CachingProviderRegistry({caps.providerId: () => provider});
+    final registry = CachingProviderRegistry({
+      if (connectImage && !image)
+        'text': () => FakeProvider(capabilities: fakeVideoCapabilities(id: 'text')),
+      caps.providerId: () => provider,
+    });
     final queue = InMemoryJobQueueService(registry: registry);
     addTearDown(queue.dispose);
     final jobs = _Jobs();
     nodes = InMemoryNodeRepository();
     presets = FakePromptPresetRepo();
-    final config = <String, Object?>{'prompt': prompt, 'provider_id': caps.providerId};
+    final config = <String, Object?>{
+      'prompt': prompt,
+      if (!connectImage) 'provider_id': caps.providerId,
+    };
     nodeId = await nodes.create(
       canvasId: _cid,
       type: type.name,
@@ -149,8 +160,22 @@ void main() {
       surfaceSize: const Size(1500, 1000),
       overrides: <Override>[
         currentCanvasIdProvider.overrideWith((ref) => _cid),
-        canvasNodesControllerProvider.overrideWith(() => FakeNodesController(<CanvasNode>[node])),
-        canvasEdgesControllerProvider.overrideWith(FakeEdgesController.new),
+        canvasNodesControllerProvider.overrideWith(() => FakeNodesController([
+          node,
+          if (connectImage)
+            const CanvasNode(id: 'a', label: 'A', canvasId: _cid, type: CanvasNodeType.image),
+        ])),
+        canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController([
+          if (connectImage)
+            CanvasEdge(
+              id: 'in',
+              canvasId: _cid,
+              sourceNodeId: 'a',
+              targetNodeId: node.id,
+              edgeType: EdgeType.data,
+              role: image ? EdgeRole.reference : EdgeRole.firstFrame,
+            ),
+        ])),
         canvasLanesControllerProvider.overrideWith(EmptyLanesController.new),
         canvasSelectionControllerProvider.overrideWith(() => _Selected(node.id)),
         providerCapabilitiesListProvider.overrideWith((ref) => registry.listCapabilities()),
@@ -184,6 +209,21 @@ void main() {
 
   for (final type in [CanvasNodeType.image, CanvasNodeType.video]) {
     group(type.name, () {
+      final id = type == CanvasNodeType.video ? 'IN-2.3' : 'IN-2.4';
+      testWidgets('$id 上游没有成片，检查器和提示词条都禁用生成', (tester) async {
+        final en = lookupAppLocalizations(const Locale('en'));
+        await pump(tester, type, connectImage: true);
+        expect(find.text(en.inspectorInputNoImage), findsOneWidget);
+        expect(tester.widget<FilledButton>(generate).onPressed, isNull);
+        expect(find.byTooltip(en.errorUnresolvedInput), findsNWidgets(2));
+        expect(tester.widget<InspectorStatusBinding>(find.byType(InspectorStatusBinding)).providerId,
+            provider.capabilities.providerId);
+        await tester.tap(generate, warnIfMissed: false);
+        await tester.tap(find.byKey(CanvasPromptBar.generateKey), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(provider.submittedTasks, isEmpty);
+      });
+
       for (final afterSave in [false, true]) {
         testWidgets('防抖${afterSave ? '后' : '前'}点检查器生成，落库和实发都用新提示词', (tester) async {
           await pump(tester, type);

@@ -274,7 +274,7 @@ void main() {
     expect(thumbPath(tester), endsWith('images/1.png'));
   });
 
-  testWidgets('IN-4.1 只按顺序解析数据入边，上次模型不可用时选首个视频模型', (tester) async {
+  testWidgets('IN-4.1 按顺序解析数据入边，默认模型同时支持首尾帧', (tester) async {
     final s = await seed(role: 'last_frame', sourceTypeConfig: {'image_url': 'last.png'});
     final source = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
     final first = await edgeRepo.create(
@@ -299,11 +299,11 @@ void main() {
       lastVideo: 'removed',
     );
     final inputs = containerOf(tester).read(nodeInputsProvider(s.target));
-    expect(inputs.caps, _firstFrameOnlyCaps);
+    expect(inputs.caps, _bothFramesCaps);
     expect(inputs.rows.map((row) => row.edge.id), [first, s.edgeId]);
     expect(inputs.rows.first.resolution, isA<ResolvedImage>());
-    expect(inputs.rows.last.resolution, isA<UnresolvedInput>());
-    expect(thumbPath(tester), endsWith('last.png'));
+    expect(inputs.rows.last.resolution, isA<ResolvedImage>());
+    expect(find.byType(Image), findsNWidgets(2));
   });
 
   testWidgets('IN-4.1 移除后撤销，同序参考图仍按生成顺序显示', (tester) async {

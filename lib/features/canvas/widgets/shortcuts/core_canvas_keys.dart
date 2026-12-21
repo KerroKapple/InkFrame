@@ -367,7 +367,7 @@ void generateCanvasSelection(CanvasKeyContext c) {
       if (selected.contains(n.id)) n,
   ]);
   if (target == null) return;
-  generateNode(c.ref, nodeId: target.id);
+  generateNode(c.context, c.ref, target);
 }
 
 /// Ctrl+D / ⌘D：复制一份（选中的配置卡各一份）。

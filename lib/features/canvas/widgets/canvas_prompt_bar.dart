@@ -16,10 +16,7 @@
 // 只在恰好选中一个 image / video config 节点时出现。提示词经 savePromptDebounced 落库，
 // ⌘↵ / 按钮走 InspectorSubmitController.submit({'prompt'})。
 //
-// 「生成」能不能点与检查器的生成按钮同一个判据（util/generate_gate.dart）：提示词非空 + 供应商配了 Key，
-// 供应商按检查器同一条链取（节点已存 > 上次使用 > 第一个）；点不动时 tooltip 给检查器同一句原因。
-// ⌘↵ 也过这道闸——没配 Key 时按下去什么都不发，而不是发出去再报「生成失败」。节点还没存过供应商时，
-// 终稿把判 Key 的那个供应商一并写进去：不然生成路径会落回默认供应商，判的和用的不是同一个。
+// 生成按钮和快捷键与检查器共用输入、模型和置灰原因。
 // 预估费用（TakesCost 稿「花费预告」）：「生成」左侧常驻金额（「约 $0.75」，算不出写「—」并挂「价格未知」），
 // 与检查器「预估费用」同一个函数（generation/services/node_cost.dart 的 estimateNodeCost）；提示词按输入框
 // 当前内容即时算，不等防抖落库。「生成」可点时悬停出明细卡（CostBreakdownTooltip），包在按钮外面；
@@ -33,9 +30,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/shortcut_labels.dart';
-import '../../../core/di/preferences.dart';
 import '../../../core/di/providers.dart';
-import '../../../core/models/app_preferences.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../../../core/models/shot_language.dart';
 import '../../../l10n/l10n_x.dart';
@@ -51,8 +46,9 @@ import '../providers/canvas_prompt_bar_height.dart';
 import '../providers/canvas_selection_controller.dart';
 import '../providers/inspector_pending_config.dart';
 import '../providers/inspector_submit_controller.dart';
+import '../providers/node_inputs.dart';
 import '../util/camera_labels.dart';
-import '../util/generate_gate.dart';
+import '../util/generate_feedback.dart';
 import '../util/prompt_bar_width.dart';
 import 'base_style_action.dart';
 import 'cost_breakdown_tooltip.dart';
@@ -212,49 +208,13 @@ class _PromptBarBodyState extends ConsumerState<_PromptBarBody> {
       ? widget.node.typeConfig
       : <String, Object?>{...widget.node.typeConfig, ...pendingConfig};
 
-  /// 判 Key / 写进终稿的供应商：与检查器同一条链（util/generate_gate.dart）。「节点已存」读的是 [config]
-  /// （已存 + 检查器补丁）：检查器刚换的供应商还没进内存，也按它判。
-  String? _resolveProviderId(List<ProviderCapabilities> all, Map<String, Object?> config) {
-    return resolveConfigProviderId(
-      savedProviderId: config['provider_id'] as String?,
-      lastUsedProviderId: _lastUsedProviderId(),
-      candidates: configProviderCandidates(widget.node.type, all),
-    );
-  }
-
-  /// 上次使用的供应商：按节点类型取（视频 / 图像各记各的）。
-  String? _lastUsedProviderId() {
-    final AppPreferences prefs = ref.read(preferencesServiceProvider).current;
-    return widget.node.type == CanvasNodeType.video
-        ? prefs.lastVideoProviderId
-        : prefs.lastImageProviderId;
-  }
-
-  /// [providerId] 配没配 Key（检查器同一个缓存 provider）。供应商解析不出来 ⇒ 当作没配。
-  bool _hasApiKey(String? providerId, {required bool watch}) {
-    if (providerId == null) return false;
-    final AsyncValue<bool> v = watch
-        ? ref.watch(inspectorHasApiKeyProvider(providerId))
-        : ref.read(inspectorHasApiKeyProvider(providerId));
-    return v.valueOrNull ?? false;
-  }
-
-  void _submit() {
-    final String text = _prompt.text.trim();
-    final Map<String, Object?> config =
-        _effectiveConfig(ref.read(inspectorPendingConfigProvider(widget.node.id)));
-    final String? providerId = _resolveProviderId(ref.read(providerCapabilitiesListProvider), config);
-    final GenerateBlockReason? block = generateBlockReason(
-      promptEmpty: text.isEmpty,
-      hasApiKey: _hasApiKey(providerId, watch: false),
-    );
-    if (block != null) return;
-    ref
-        .read(inspectorSubmitControllerProvider(widget.node.id).notifier)
-        .submit(<String, Object?>{
+  Future<void> _submit() async {
+    final text = _prompt.text.trim();
+    final inputs = ref.read(nodeInputsProvider(widget.node));
+    if (!await allowGenerate(context, ref, widget.node, inputs, prompt: text) || !mounted) return;
+    await ref.read(inspectorSubmitControllerProvider(widget.node.id).notifier).submit({
       'prompt': text,
-      // 节点还没存过供应商：把判 Key 的那个写进终稿（见头注）；存过的不动，库里那一份才是检查器最后选的。
-      if (config['provider_id'] == null) 'provider_id': providerId,
+      'provider_id': ?inputs.defaultProviderId,
     });
   }
 
@@ -271,7 +231,8 @@ class _PromptBarBodyState extends ConsumerState<_PromptBarBody> {
     final CanvasNode node =
         pendingConfig.isEmpty ? widget.node : widget.node.copyWith(typeConfig: config);
     final List<ProviderCapabilities> capabilities = ref.watch(providerCapabilitiesListProvider);
-    final String? gateProviderId = _resolveProviderId(capabilities, config);
+    final inputs = ref.watch(nodeInputsProvider(widget.node));
+    final gateProviderId = inputs.providerId;
     // 摘要里的服务商与金额 / 判 Key 同一个口径（节点已存 > 上次使用 > 第一个）：节点还没存供应商时，
     // 写的是金额按它算的那一家，而不是空着。
     final String providerName = gateProviderId == null
@@ -297,23 +258,19 @@ class _PromptBarBodyState extends ConsumerState<_PromptBarBody> {
     final NodeCostEstimate? cost = estimateNodeCost(
       node: widget.node,
       capabilities: capabilities,
-      lastUsedProviderId: _lastUsedProviderId(),
-      pending: <String, Object?>{...pendingConfig, 'prompt': _prompt.text},
+      pending: <String, Object?>{
+        ...pendingConfig,
+        'provider_id': gateProviderId,
+        'prompt': _prompt.text,
+      },
     );
-    final GenerateBlockReason? block = generateBlockReason(
+    final block = inputs.blockReason(
       promptEmpty: _prompt.text.trim().isEmpty,
-      hasApiKey: _hasApiKey(gateProviderId, watch: true),
+      hasApiKey: gateProviderId != null &&
+          (ref.watch(inspectorHasApiKeyProvider(gateProviderId)).valueOrNull ?? false),
     );
-    final bool isVideo = node.type == CanvasNodeType.video;
-    // 点不动的原因：与检查器同一组文案（图像 / 视频各一组）。
-    final String? blockedText = switch (block) {
-      GenerateBlockReason.emptyPrompt =>
-        isVideo ? l.inspectorVideoGenerateDisabledEmptyPrompt : l.inspectorGenerateDisabledEmptyPrompt,
-      GenerateBlockReason.missingApiKey =>
-        isVideo ? l.inspectorVideoGenerateDisabledNoKey : l.inspectorGenerateDisabledNoKey,
-      null => null,
-    };
-    final bool generateEnabled = !busy && block == null;
+    final blockedText = generateDisabledText(l, node, inputs, block);
+    final generateEnabled = !busy && block == null;
 
     return Container(
       key: CanvasPromptBar.surfaceKey,
@@ -363,6 +320,13 @@ class _PromptBarBodyState extends ConsumerState<_PromptBarBody> {
                 ),
               ),
               const SizedBox(width: InkSpacing.sm),
+              if (inputs.hasUnusedImage) ...[
+                Flexible(
+                  child: Text(l.inspectorInputUnused,
+                      style: t.meta.copyWith(color: c.accent), maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: InkSpacing.sm),
+              ],
               // 基底风格封顶 160：前缀再长也只在 chip 里省略，不把名字 / 摘要挤没、不撑爆这一行。
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 160),

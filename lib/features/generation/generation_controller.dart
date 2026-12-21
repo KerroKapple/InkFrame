@@ -5,7 +5,6 @@ import 'dart:ui' show Offset;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/constants/default_providers.dart';
 import '../../core/constants/job_statuses.dart';
 import '../../core/constants/secure_storage_keys.dart';
 import '../../core/constants/take_keys.dart';
@@ -15,6 +14,7 @@ import '../../core/di/character_assets.dart';
 import '../../core/di/file_resolver.dart';
 import '../../core/di/job_queue.dart';
 import '../../core/di/logger.dart';
+import '../../core/di/preferences.dart';
 import '../../core/di/providers.dart';
 import '../../core/di/repositories.dart';
 import '../../core/di/secure_storage.dart';
@@ -28,6 +28,7 @@ import '../../core/interfaces/file_resolver_service.dart';
 import '../../core/interfaces/job_queue_service.dart';
 import '../../core/interfaces/job_repository.dart';
 import '../../core/interfaces/node_repository.dart';
+import '../../core/interfaces/preferences_service.dart';
 import '../../core/interfaces/secure_storage_service.dart';
 import '../../core/interfaces/style_lane_repository.dart';
 import '../../core/interfaces/unit_of_work.dart';
@@ -36,7 +37,10 @@ import '../../core/models/generation_task.dart';
 import '../../core/models/provider_capabilities.dart';
 import '../../core/models/shot_language.dart';
 import '../../core/interfaces/provider_registry.dart';
+import '../canvas/models/canvas_node.dart';
 import '../canvas/models/character.dart';
+import '../canvas/util/canvas_inputs.dart';
+import '../canvas/util/generate_gate.dart';
 import '../canvas/util/result_placement.dart';
 import 'generation_job_tracker.dart';
 import 'providers/jobs_registry.dart';
@@ -71,6 +75,8 @@ final generationControllerProvider = FutureProvider<GenerationController>((
     secure: secure,
     queue: queue,
     registry: registry,
+    preferences: ref.watch(preferencesServiceProvider),
+    capabilities: ref.watch(providerCapabilitiesListProvider),
     resolver: resolver,
     canvas: canvas,
     lanes: lanes,
@@ -126,6 +132,8 @@ class GenerationController {
     required this.uow,
     required this.jobsRegistry,
     this.logger,
+    this.preferences,
+    this.capabilities,
   });
 
   final NodeRepository nodes;
@@ -143,6 +151,8 @@ class GenerationController {
   final UnitOfWork uow;
   final JobsRegistry jobsRegistry;
   final LoggerService? logger;
+  final PreferencesService? preferences;
+  final List<ProviderCapabilities>? capabilities;
   late final _tracker = GenerationJobTracker(
     nodes: nodes,
     batchResults: batchResults,
@@ -197,8 +207,36 @@ class GenerationController {
     if (prompt.isEmpty) {
       throw const InvalidGenerationConfigError('prompt is empty');
     }
-    final providerId =
-        (typeConfig['provider_id'] as String?) ?? kDefaultImageProviderId;
+    final canvasId = cfgRow.reqId(NodeCol.canvasId);
+    final incoming = await readInput('listIncoming', () => edges.listIncoming(configNodeId));
+    final data = incoming.where((row) => row[EdgeCol.edgeType] == 'data').toList();
+    final canvasRows = await readInput(
+      'listByCanvas',
+      () => nodes.listByCanvas(canvasId),
+      sources: data.map((row) => row.reqId(EdgeCol.sourceNodeId)),
+    );
+    final wires = data.map((row) => (
+      sourceNodeId: row.reqId(EdgeCol.sourceNodeId),
+      wireRole: row[EdgeCol.role],
+    )).toList();
+    final canvasNodes = canvasRows.map(CanvasNodeMapping.fromRow).toList();
+    final video = nodeType == 'video';
+    final saved = typeConfig['provider_id'] as String?;
+    final prefs = preferences?.current;
+    final providerId = resolveConfigProviderId(
+      savedProviderId: saved,
+      lastUsedProviderId: video ? prefs?.lastVideoProviderId : prefs?.lastImageProviderId,
+      candidates: saved == null
+          ? configProviderCandidates(
+              video ? CanvasNodeType.video : CanvasNodeType.image,
+              capabilities ?? registry.listCapabilities(),
+            )
+          : const [],
+      imageRoles: video && saved == null ? videoImageRoles(wires, canvasNodes) : const {},
+    );
+    if (providerId == null) {
+      throw const InvalidGenerationConfigError('no compatible provider');
+    }
     if (!registry.contains(providerId)) {
       throw ProviderNotRegisteredError(providerId);
     }
@@ -216,26 +254,11 @@ class GenerationController {
         ? batchRaw
         : 1;
 
-    final apiKey = await secure.retrieve(
-      SecureStorageKeys.providerApiKey(providerId),
-    );
-    if (apiKey == null || apiKey.isEmpty) {
-      throw MissingApiKeyError(providerId);
-    }
-
-    final canvasId = cfgRow.reqId(NodeCol.canvasId);
     final projectId = cfgRow.optId(NodeCol.projectId);
 
     final laneId = cfgRow.optId(NodeCol.laneId);
     final ignoreLane = typeConfig['ignore_lane_style'] == true;
     final caps = registry.get(providerId).capabilities;
-    final incoming = await readInput('listIncoming', () => edges.listIncoming(configNodeId));
-    final data = incoming.where((row) => row[EdgeCol.edgeType] == 'data').toList();
-    final canvasRows = await readInput(
-      'listByCanvas',
-      () => nodes.listByCanvas(canvasId),
-      sources: data.map((row) => row.reqId(EdgeCol.sourceNodeId)),
-    );
     final characterIds = _readCharacterIds(typeConfig);
     final characterInputs = await _characterInputs(
       ids: characterIds,
@@ -245,16 +268,23 @@ class GenerationController {
     );
     final inputs = resolveGenerationInputs(
       data: data,
-      canvasRows: canvasRows,
+      incoming: wires,
+      nodes: canvasNodes,
       canvasId: canvasId,
       projectId: projectId,
-      video: nodeType == 'video',
+      video: video,
       caps: caps,
       resolver: resolver,
       characterPaths: characterInputs.paths,
       characterIds: characterIds,
       logger: logger,
     );
+    final apiKey = await secure.retrieve(
+      SecureStorageKeys.providerApiKey(providerId),
+    );
+    if (apiKey == null || apiKey.isEmpty) {
+      throw MissingApiKeyError(providerId);
+    }
     final camera = _parseCamera(typeConfig['camera']);
     final shotPrefix = shotLanguagePromptPrefix(
       ShotLanguage.fromTypeConfig(typeConfig),

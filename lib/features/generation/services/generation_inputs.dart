@@ -1,5 +1,4 @@
 import '../../../core/db/columns.dart';
-import '../../../core/db/row_reader.dart';
 import '../../../core/errors/ink_error.dart';
 import '../../../core/graph/input_resolver.dart';
 import '../../../core/interfaces/file_resolver_service.dart';
@@ -19,7 +18,8 @@ import 'gen_inputs_snapshot.dart';
   List<GenInputSource> sources,
 }) resolveGenerationInputs({
   required List<Map<String, Object?>> data,
-  required List<Map<String, Object?>> canvasRows,
+  required List<CanvasInputEdge> incoming,
+  required List<CanvasNode> nodes,
   required String canvasId,
   required String? projectId,
   required bool video,
@@ -30,11 +30,8 @@ import 'gen_inputs_snapshot.dart';
   required LoggerService? logger,
 }) {
   final inputs = resolveCanvasInputs(
-    incoming: data.map((row) => (
-      sourceNodeId: row.reqId(EdgeCol.sourceNodeId),
-      wireRole: row[EdgeCol.role],
-    )),
-    nodes: canvasRows.map(CanvasNodeMapping.fromRow),
+    incoming: incoming,
+    nodes: nodes,
     caps: caps,
   );
 

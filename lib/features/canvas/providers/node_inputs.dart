@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/preferences.dart';
 import '../../../core/di/providers.dart';
+import '../../../core/errors/ink_error.dart';
 import '../../../core/graph/input_resolver.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../models/canvas_edge.dart';
@@ -23,11 +24,28 @@ typedef NodeInputRow = ({
 });
 
 typedef NodeInputs = ({
+  String? providerId,
+  String? defaultProviderId,
   ProviderCapabilities? caps,
   List<NodeInputRow> rows,
   int refCount,
   Object? loadError,
 });
+
+extension NodeInputGate on NodeInputs {
+  GenerateBlockReason? blockReason({required bool promptEmpty, required bool hasApiKey}) =>
+      generateBlockReason(
+        promptEmpty: promptEmpty,
+        hasApiKey: hasApiKey,
+        inputs: rows.map((row) => row.resolution),
+        inputReadFailed: loadError is InkError,
+      );
+
+  bool get hasUnusedImage => rows
+      .map((row) => row.resolution)
+      .whereType<UnresolvedInput>()
+      .any((input) => input.reason == UnresolvedReason.slotNotUsed);
+}
 
 final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(
   (ref, target) {
@@ -46,38 +64,39 @@ final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(
           ? patch['provider_id']
           : config.typeConfig['provider_id'],
     ));
-    final capabilities = ref.watch(providerCapabilitiesListProvider);
-    final prefs = ref.watch(preferencesServiceProvider).current;
-    final id = resolveConfigProviderId(
-      savedProviderId: saved is String ? saved : null,
-      lastUsedProviderId: config.type == CanvasNodeType.video
-          ? prefs.lastVideoProviderId
-          : prefs.lastImageProviderId,
-      candidates: configProviderCandidates(config.type, capabilities),
-    );
-    final caps = capabilities.where((c) => c.providerId == id).firstOrNull;
-
     // 新边追加在末尾，同序时保留仓储顺序。
     final ordered = SplayTreeMap<int, List<CanvasEdge>>();
     for (final edge in edgesAsync?.valueOrNull ?? const <CanvasEdge>[]) {
       if (edge.targetNodeId != target.id || edge.edgeType != EdgeType.data) continue;
       (ordered[edge.sortOrder] ??= []).add(edge);
     }
-    final loadError = edgesAsync?.error ?? nodesAsync?.error;
-    if (nodesAsync?.valueOrNull == null || ordered.isEmpty || loadError != null) {
-      return (caps: caps, rows: const <NodeInputRow>[], refCount: 0, loadError: loadError);
-    }
     final incoming = ordered.values.expand((group) => group).toList();
-    final inputs = resolveCanvasInputs(
-      incoming: incoming.map((edge) => (
-        sourceNodeId: edge.sourceNodeId,
-        wireRole: CanvasEdgeMapping.roleToDb(edge.role),
-      )),
-      nodes: nodes,
-      caps: caps,
+    final wires = incoming.map(canvasInputEdge);
+    final capabilities = ref.watch(providerCapabilitiesListProvider);
+    final prefs = ref.watch(preferencesServiceProvider).current;
+    final loadError = edgesAsync?.error ?? nodesAsync?.error;
+    final ready = nodesAsync?.hasValue == true &&
+        edgesAsync?.hasValue == true &&
+        loadError == null;
+    final id = resolveConfigProviderId(
+      savedProviderId: saved is String ? saved : null,
+      lastUsedProviderId: config.type == CanvasNodeType.video
+          ? prefs.lastVideoProviderId
+          : prefs.lastImageProviderId,
+      candidates: configProviderCandidates(config.type, capabilities),
+      imageRoles: ready && config.type == CanvasNodeType.video && saved == null
+          ? videoImageRoles(wires, nodes)
+          : const {},
     );
-    final numbers = takeNumbersOn(nodes);
+    final caps = capabilities.where((c) => c.providerId == id).firstOrNull;
+
+    final inputs = ready && incoming.isNotEmpty
+        ? resolveCanvasInputs(incoming: wires, nodes: nodes, caps: caps)
+        : const <InputResolution>[];
+    final numbers = inputs.isEmpty ? const <String, int>{} : takeNumbersOn(nodes);
     return (
+      providerId: id,
+      defaultProviderId: saved is String ? null : id,
       caps: caps,
       rows: [
         for (final (index, input) in inputs.indexed)
@@ -89,7 +108,7 @@ final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(
           ),
       ],
       refCount: inputs.resolvedReferenceCount,
-      loadError: null,
+      loadError: loadError,
     );
   },
   name: 'nodeInputsProvider',

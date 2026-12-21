@@ -145,8 +145,11 @@ class RecordingNodesController extends FakeNodesController {
 }
 
 class FakeEdgesController extends CanvasEdgesController {
+  FakeEdgesController([this.edges = const <CanvasEdge>[]]);
+  final List<CanvasEdge> edges;
+
   @override
-  Future<List<CanvasEdge>> build(String canvasId) async => const <CanvasEdge>[];
+  Future<List<CanvasEdge>> build(String canvasId) async => edges;
 }
 
 class EmptyLanesController extends CanvasLanesController {

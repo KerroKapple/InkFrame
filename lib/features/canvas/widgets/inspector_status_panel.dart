@@ -6,7 +6,7 @@
 //   原始错误结构留在 InspectorSubmitError，UI 绝不直出 toString / 枚举名。
 //
 // InspectorStatusBinding：再包一层 hasApiKey（FutureProvider 缓存）+
-// disabled 原因分层（就近原则：prompt 空 / 无 API Key），两个 Inspector 复用。
+// 提示词、输入、Key 的置灰原因，两个检查器共用。
 //
 // idle 按钮可点且给了 costEstimate 时，悬停出花费明细（CostBreakdownTooltip，与提示词条同一张卡）；
 // 置灰时只出原有的原因 tooltip，不叠明细。
@@ -20,8 +20,10 @@ import '../../../theme/tokens.dart';
 import '../../generation/models/job_state.dart';
 import '../../generation/providers/jobs_registry.dart';
 import '../../generation/services/node_cost.dart';
+import '../models/canvas_node.dart';
 import '../providers/inspector_submit_controller.dart';
-import '../util/generate_gate.dart';
+import '../providers/node_inputs.dart';
+import '../util/generate_feedback.dart';
 import 'cost_breakdown_tooltip.dart';
 
 /// 该 config 节点当前活跃（非终态）的 job——从注册表镜像取最近一条。
@@ -57,22 +59,18 @@ String inspectorSubmitErrorText(BuildContext context, InspectorSubmitError e) {
 class InspectorStatusBinding extends ConsumerWidget {
   const InspectorStatusBinding({
     super.key,
-    required this.nodeId,
+    required this.node,
     required this.providerId,
     required this.promptEmpty,
     required this.generateLabel,
-    required this.disabledEmptyPromptText,
-    required this.disabledNoKeyText,
     required this.onSubmit,
     this.costEstimate,
   });
 
-  final String nodeId;
+  final CanvasNode node;
   final String? providerId;
   final bool promptEmpty;
   final String generateLabel;
-  final String disabledEmptyPromptText;
-  final String disabledNoKeyText;
   final VoidCallback onSubmit;
 
   /// 这一次生成的花费估算（estimateNodeCost）；null = 不出明细。
@@ -80,6 +78,7 @@ class InspectorStatusBinding extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final nodeId = node.id;
     final state = ref.watch(inspectorSubmitControllerProvider(nodeId));
     // 真实进度来源：注册表里该节点的活跃 job（覆盖提交控制器的瞬时态）；
     // 无活跃 job 时回落到提交控制器态（idle 按钮 / 提交前的失败）。
@@ -91,17 +90,13 @@ class InspectorStatusBinding extends ConsumerWidget {
         (ref.watch(inspectorHasApiKeyProvider(pid)).valueOrNull ?? false);
 
     // 能不能点与画布底部提示词条同一个判据（util/generate_gate.dart）。
-    final GenerateBlockReason? block =
-        generateBlockReason(promptEmpty: promptEmpty, hasApiKey: hasKey);
+    final inputs = ref.watch(nodeInputsProvider(node));
+    final block = inputs.blockReason(promptEmpty: promptEmpty, hasApiKey: hasKey);
     return InspectorStatusPanel(
       view: activeJob != null ? _jobToInspectorView(activeJob) : state,
       generateLabel: generateLabel,
       canSubmit: block == null,
-      disabledReason: switch (block) {
-        GenerateBlockReason.emptyPrompt => disabledEmptyPromptText,
-        GenerateBlockReason.missingApiKey => disabledNoKeyText,
-        null => null,
-      },
+      disabledReason: generateDisabledText(context.l10n, node, inputs, block),
       onSubmit: onSubmit,
       costEstimate: costEstimate,
     );
@@ -146,7 +141,7 @@ class InspectorStatusPanel extends StatelessWidget {
       InspectorSubmitRunning(progress: final p) => _RunningPanel(progress: p),
       InspectorSubmitFailure(error: final e) => _ErrorPanel(
           message: inspectorSubmitErrorText(context, e),
-          onRetry: onSubmit,
+          onRetry: canSubmit ? onSubmit : null,
         ),
     };
   }
@@ -244,7 +239,7 @@ class _ErrorPanel extends StatelessWidget {
 
   /// 已本地化的错误描述（inspectorSubmitErrorText 产出）。
   final String message;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {

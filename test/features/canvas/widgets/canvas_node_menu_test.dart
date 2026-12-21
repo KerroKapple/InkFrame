@@ -456,6 +456,7 @@ Future<ProviderContainer> _pump(
       fileResolverServiceProvider.overrideWithValue(resolver ?? StubFileResolver()),
       toastServiceProvider.overrideWithValue(RecordingToastService()),
       inspectorSubmitControllerProvider.overrideWith(_RecordingSubmit.new),
+      inspectorHasApiKeyProvider.overrideWith((ref, id) async => true),
       charactersControllerProvider.overrideWith(_RecordingCharacters.new),
     ],
     surfaceSize: const Size(1200, 800),
@@ -674,11 +675,13 @@ void main() {
       }
     });
 
-    testWidgets('提示词只有空白：生成置灰', (tester) async {
-      await _pump(tester);
+    testWidgets('提示词只有空白：生成解释原因', (tester) async {
+      final c = await _pump(tester);
       await _openMenuOn(tester, 'blank');
-      expect(_enabled(tester, 'Generate'), isFalse);
       expect(_enabled(tester, 'Duplicate'), isTrue);
+      await _pick(tester, 'Generate');
+      expect(_RecordingSubmit.log, isEmpty);
+      expect(_toastOf(c).titles, ['Write a prompt first']);
     });
 
     testWidgets('文本节点：生成置灰；不在叙事链上 ⇒ 在序列中定位置灰', (tester) async {
@@ -736,7 +739,42 @@ void main() {
     });
   });
 
-  testWidgets('生成：走提示词条那一条 submit——没有挂起的编辑时交空补丁（提示词以库里那一行为准），不调 flush',
+  testWidgets('IN-2.4 参考图没有成片，菜单生成只出一张说明卡', (tester) async {
+    final c = await _pump(tester, nodes: [
+      _img.copyWith(typeConfig: {..._img.typeConfig, 'provider_id': 'wanx-image'}),
+      _blank,
+    ], edges: const [
+      CanvasEdge(
+        id: 'ref',
+        canvasId: 'c1',
+        sourceNodeId: 'blank',
+        targetNodeId: 'img',
+        edgeType: EdgeType.data,
+      ),
+    ]);
+    await _openMenuOn(tester, 'img');
+    await _pick(tester, 'Generate');
+    expect(_RecordingSubmit.log, isEmpty);
+    expect(_toastOf(c).titles, [tester.element(_card('img')).l10n.errorUnresolvedInput]);
+  });
+
+  testWidgets('菜单生成：有首帧时选图生视频模型', (tester) async {
+    await _pump(tester, edges: const [
+      CanvasEdge(
+        id: 'frame',
+        canvasId: 'c1',
+        sourceNodeId: 'img',
+        targetNodeId: 'vid',
+        edgeType: EdgeType.data,
+        role: EdgeRole.firstFrame,
+      ),
+    ]);
+    await _openMenuOn(tester, 'vid');
+    await _pick(tester, 'Generate');
+    expect(_RecordingSubmit.configs.single['provider_id'], 'wanx-i2v');
+  });
+
+  testWidgets('生成：只补默认模型，不覆盖库里的提示词，不调 flush',
       (tester) async {
     await _pump(tester);
     await _openMenuOn(tester, 'img');
@@ -744,7 +782,7 @@ void main() {
     await _pick(tester, 'Generate');
 
     expect(_RecordingSubmit.log, <String>['submit:img']);
-    expect(_RecordingSubmit.configs, <Map<String, Object?>>[<String, Object?>{}]);
+    expect(_RecordingSubmit.configs.single, {'provider_id': 'gemini-image'});
     expect(_menu, findsNothing, reason: '执行之后菜单收起');
   });
 
@@ -760,7 +798,7 @@ void main() {
 
     expect(_RecordingSubmit.log, <String>['submit:img'], reason: '不借退出路径的 flushPendingWrites');
     expect(_RecordingSubmit.configs, <Map<String, Object?>>[
-      <String, Object?>{'prompt': 'boat at dusk'},
+      <String, Object?>{'prompt': 'boat at dusk', 'provider_id': 'gemini-image'},
     ]);
     // 收尾：替身的 submit 不落库，也就没收掉防抖计时器——让它到点走完（替身没跑真 build，那一笔写入是空操作）。
     await tester.pump(InspectorSubmitController.debounceDuration);

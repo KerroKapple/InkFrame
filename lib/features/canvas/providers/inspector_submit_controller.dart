@@ -34,6 +34,8 @@ import '../../../core/di/secure_storage.dart';
 import '../../../core/errors/ink_error.dart';
 import '../../../core/interfaces/pending_write_flush.dart';
 import '../../generation/generation_controller.dart';
+import 'canvas_nodes_controller.dart';
+import 'current_canvas_id.dart';
 import 'inspector_pending_config.dart';
 
 /// 日志 module 名（英文内部常量，不 i18n）。
@@ -401,6 +403,7 @@ class InspectorSubmitController
         await nodes.patchTypeConfig(arg, patch);
       });
       if (!_alive) return;
+      _syncCanvasNode(patch);
       _onWriteSucceeded(patch.keys);
     } on InkError catch (e) {
       if (!_alive) return;
@@ -408,6 +411,15 @@ class InspectorSubmitController
     } finally {
       link.close();
     }
+  }
+
+  /// 补丁随选中切走而回收，画布内存不跟上的话，再选回来会读到旧模型并按它生成。
+  void _syncCanvasNode(Map<String, Object?> patch) {
+    final canvasId = ref.read(currentCanvasIdProvider);
+    if (canvasId == null || !ref.exists(canvasNodesControllerProvider(canvasId))) return;
+    unawaited(
+      ref.read(canvasNodesControllerProvider(canvasId).notifier).adoptSavedConfig(arg, patch),
+    );
   }
 
   /// 写成功记账：这些键视为已落盘。
@@ -561,6 +573,7 @@ class InspectorSubmitController
         rethrow;
       }
       if (!_alive) return;
+      _syncCanvasNode(finalConfig);
       _onWriteSucceeded(finalConfig.keys);
       _setSubmitState(const InspectorSubmitRunning());
       final controller = await ref.read(generationControllerProvider.future);
@@ -595,8 +608,12 @@ class InspectorSubmitController
   ///
   /// 重试表里排着的旧值不会被写回去：终稿落库即把这些键从重试表里划掉、排着的重试随之取消；终稿写失败则以终稿
   /// 的新值记进重试表（见 [submit]）。
-  Future<void> submitWithPending() =>
-      submit(<String, Object?>{..._unsaved, ..._pendingDebounced});
+  Future<void> submitWithPending({String? defaultProviderId}) =>
+      submit(<String, Object?>{
+        'provider_id': ?defaultProviderId,
+        ..._unsaved,
+        ..._pendingDebounced,
+      });
 
   /// await 之后写提交状态的唯一入口：控制器已销毁就什么都不做
   /// （`state =` 在 dispose 后会抛 StateError）。

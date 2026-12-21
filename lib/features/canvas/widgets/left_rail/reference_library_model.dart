@@ -18,6 +18,7 @@ import '../../../../core/models/provider_capabilities.dart';
 import '../../../../core/models/reference_item.dart';
 import '../../models/canvas_edge.dart';
 import '../../models/canvas_node.dart';
+import '../../util/canvas_inputs.dart';
 import '../../util/generate_gate.dart';
 
 /// query 是否命中 [item]：先 trim，空 = 全部命中；否则按 searchText 子串匹配，大小写不敏感。
@@ -149,6 +150,13 @@ ReferenceAttachDecision planReferenceAttach({
         ? lastUsedVideoProviderId
         : lastUsedImageProviderId,
     candidates: configProviderCandidates(target.type, capabilities),
+    imageRoles: target.type == CanvasNodeType.video
+        ? videoImageRoles(
+            edges.where((e) => e.targetNodeId == target.id && e.edgeType == EdgeType.data)
+                .map(canvasInputEdge),
+            nodes,
+          )
+        : const {},
   );
   ProviderCapabilities? caps;
   for (final ProviderCapabilities c in capabilities) {

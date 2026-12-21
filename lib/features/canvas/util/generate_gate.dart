@@ -1,20 +1,14 @@
-// 「生成」能不能点的唯一判据：检查器的生成按钮（InspectorStatusBinding）与画布底部提示词条的生成按钮共用。
-//
-// 两处原来各判各的：检查器看「提示词非空 + 供应商有 Key」，提示词条只看「提示词非空 + 不在途」——没配 Key 时
-// 检查器的按钮是灰的，提示词条的却点得动，点下去才报「生成失败」。
-//
-// 判 Key 的是哪个供应商，两处也得按同一条链取（[resolveConfigProviderId]）：节点已存 > 上次使用（须仍在
-// 候选里，防自定义供应商已删）> 候选第一个。候选按节点类型取（[configProviderCandidates]）：视频节点只列
-// 能出视频的；图像节点列全部（与图像检查器的下拉一致）。
-//
-// 纯函数，无 Flutter 依赖；文案映射在调用方（检查器传进来的那两句 / 提示词条按节点类型取同一组 ARB）。
+// 检查器、提示词条和画布命令共用的生成判据。
+import '../../../core/graph/input_resolver.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../models/canvas_node.dart';
+import 'canvas_inputs.dart';
 
-/// 「生成」点不动的原因。按就近原则分层：先看提示词，再看 Key。
+/// 「生成」点不动的原因。按就近原则分层：提示词、输入、Key。
 enum GenerateBlockReason {
   /// 提示词为空（去掉首尾空白后）。
   emptyPrompt,
+  unresolvedInput,
 
   /// 供应商没解析出来，或它没配 API Key。
   missingApiKey,
@@ -27,8 +21,14 @@ enum GenerateBlockReason {
 GenerateBlockReason? generateBlockReason({
   required bool promptEmpty,
   required bool hasApiKey,
+  Iterable<InputResolution> inputs = const [],
+  bool inputReadFailed = false,
 }) {
   if (promptEmpty) return GenerateBlockReason.emptyPrompt;
+  if (inputReadFailed ||
+      inputs.whereType<UnresolvedInput>().any((i) => i.reason != UnresolvedReason.slotNotUsed)) {
+    return GenerateBlockReason.unresolvedInput;
+  }
   if (!hasApiKey) return GenerateBlockReason.missingApiKey;
   return null;
 }
@@ -50,18 +50,25 @@ List<ProviderCapabilities> configProviderCandidates(
       .toList(growable: false);
 }
 
-/// config 节点此刻用哪个供应商：节点已存 > 上次使用（须仍在 [candidates] 里）> [candidates] 第一个。
-///
-/// 节点已存的不校验是否在候选里——检查器一直如此（已存的值原样显示、原样提交）。
+/// 已存模型始终优先，只有默认选择看输入口。
 String? resolveConfigProviderId({
   required String? savedProviderId,
   required String? lastUsedProviderId,
   required List<ProviderCapabilities> candidates,
+  Set<InputRole> imageRoles = const {},
 }) {
   if (savedProviderId != null) return savedProviderId;
-  if (lastUsedProviderId != null &&
-      candidates.any((ProviderCapabilities c) => c.providerId == lastUsedProviderId)) {
-    return lastUsedProviderId;
+  // 优先覆盖更多已连输入口，同分按上次使用、候选顺序选。
+  String? best;
+  int bestCount = -1;
+  for (final candidate in candidates) {
+    final count = imageRoles.isEmpty
+        ? 0
+        : supportedImageRoles(candidate).intersection(imageRoles).length;
+    if (count > bestCount || (count == bestCount && candidate.providerId == lastUsedProviderId)) {
+      bestCount = count;
+      best = candidate.providerId;
+    }
   }
-  return candidates.isNotEmpty ? candidates.first.providerId : null;
+  return best;
 }

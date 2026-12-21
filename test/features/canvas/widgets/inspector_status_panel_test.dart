@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
+import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/inspector_submit_controller.dart';
 import 'package:inkframe/features/canvas/widgets/cost_breakdown_tooltip.dart';
 import 'package:inkframe/features/canvas/widgets/inspector_status_panel.dart';
@@ -255,12 +256,10 @@ void main() {
       tester,
       const Scaffold(
         body: InspectorStatusBinding(
-          nodeId: 'n1',
+          node: CanvasNode(id: 'n1', label: 'Image', type: CanvasNodeType.image),
           providerId: null,
           promptEmpty: false,
           generateLabel: 'Generate',
-          disabledEmptyPromptText: 'empty',
-          disabledNoKeyText: 'nokey',
           onSubmit: _noop,
         ),
       ),
@@ -296,12 +295,10 @@ void main() {
       tester,
       const Scaffold(
         body: InspectorStatusBinding(
-          nodeId: 'n1',
+          node: CanvasNode(id: 'n1', label: 'Image', type: CanvasNodeType.image),
           providerId: null,
           promptEmpty: true,
           generateLabel: 'Generate',
-          disabledEmptyPromptText: 'empty',
-          disabledNoKeyText: 'nokey',
           onSubmit: _noop,
         ),
       ),

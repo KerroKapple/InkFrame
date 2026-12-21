@@ -28,7 +28,6 @@
 //   - 存为角色（saveNodeAsCharacter）：与角色库「新建角色」同一条 createFromImage；
 //   - 加入 / 移出泳道（moveNodesToLane）：走 moveNode，多选整批。
 // 存为角色要开起名框，所以本文件又反向引了 theme 层的 InkNameDialog 与 widgets/node_card.dart 的显示名。
-import 'dart:async';
 import 'dart:io' show FileSystemException;
 import 'dart:math';
 
@@ -64,6 +63,7 @@ import '../providers/inspector_submit_controller.dart';
 import '../providers/lane_collapse_controller.dart';
 import '../providers/link_action_controller.dart';
 import '../providers/link_mode_controller.dart';
+import '../providers/node_inputs.dart';
 import '../widgets/lane_edit_dialog.dart';
 import '../widgets/node_card.dart';
 import 'canvas_extent.dart';
@@ -71,6 +71,7 @@ import 'canvas_snackbars.dart';
 import 'canvas_zoom.dart';
 import 'create_menu_model.dart';
 import 'drop_placement.dart';
+import 'generate_feedback.dart';
 import 'lane_geometry.dart';
 import 'node_menu_model.dart';
 import 'node_position.dart';
@@ -421,21 +422,13 @@ Future<void> addNodeFromMenu(
 
 // ===== PR-8b：节点右键菜单与 Ctrl+↵ / Ctrl+D 的动作 =====
 
-/// 生成 [nodeId]（画布 Ctrl+↵ / ⌘↵ 与节点右键菜单「生成」共用；可不可生成的判据是
-/// node_menu_model.generationTarget，调用方先判）。在忙（提交中 / 生成中）⇒ 不动。
-///
-/// 走 InspectorSubmitController.submitWithPending，**提示词不从画布节点里取**：提示词条里敲的字只经防抖落库
-/// （savePromptDebounced），不回写画布节点——内存里的 node.promptText 可能是旧的，拿它去 submit 会把用户刚敲的
-/// 字盖掉。submitWithPending 把还没发射的防抖 patch（连同写失败等重试的那几个键）并进终稿一并提交：生成读到的
-/// 就是用户最后敲进去的那句，与提示词条带着最新文本提交是同一个效果。
-///
-/// 不再借退出路径的 flushPendingWrites 先冲一笔：那一笔写失败会直接按「已用尽」记账、不再重试，接着
-/// submit 读到库里的旧提示词，白生成一次（B8）。
-void generateNode(WidgetRef ref, {required String nodeId}) {
-  final InspectorSubmitController submit =
-      ref.read(inspectorSubmitControllerProvider(nodeId).notifier);
-  if (submit.isBusy) return;
-  unawaited(submit.submitWithPending());
+/// 保留未落库的编辑，只有未选模型时才补默认值。
+Future<void> generateNode(BuildContext context, WidgetRef ref, CanvasNode node) async {
+  final controller = inspectorSubmitControllerProvider(node.id).notifier;
+  if (ref.read(controller).isBusy) return;
+  final inputs = ref.read(nodeInputsProvider(node));
+  if (!await allowGenerate(context, ref, node, inputs) || !context.mounted) return;
+  await ref.read(controller).submitWithPending(defaultProviderId: inputs.defaultProviderId);
 }
 
 /// 「复制一份」的落点偏移：往右下各一个 lg（与 24px 网格底同一步长）。

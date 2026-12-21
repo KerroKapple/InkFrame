@@ -493,6 +493,7 @@ class _OverlaySlot extends ConsumerWidget {
     // 溯源 config 节点不在（孤儿 result）时重跑整条路都走不通：不画，不留死控件。
     final String? cfg = configNodeId;
     final bool canRerun = cfg != null;
+    final source = watchBatchSource(ref, node);
     final bool canRerunSeed = canRerun && slot.seed != null;
 
     final Widget main = switch (view) {
@@ -528,6 +529,7 @@ class _OverlaySlot extends ConsumerWidget {
             context,
             ref,
             () => _controller(ref).rerun(configNodeId: cfg),
+            rerunSource: source,
           ),
         ),
         child: InkSecondaryButton(l.batchRerunThisSlot, height: 26),
@@ -567,6 +569,7 @@ class _OverlaySlot extends ConsumerWidget {
                         configNodeId: cfg,
                         seedOverride: slot.seed,
                       ),
+                      rerunSource: source,
                     ),
                   )
                 : null,

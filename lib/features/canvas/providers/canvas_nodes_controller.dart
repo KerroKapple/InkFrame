@@ -555,6 +555,20 @@ class CanvasNodesController
     });
   }
 
+  /// 检查器已把 [patch] 写进库，内存跟上。只改内存，节点不在就什么也不做。
+  Future<void> adoptSavedConfig(String id, Map<String, Object?> patch) =>
+      serialize<void>(() async {
+        final nodes = _alive ? state.valueOrNull : null;
+        if (nodes == null || !nodes.any((n) => n.id == id)) return;
+        state = AsyncData([
+          for (final n in nodes)
+            if (n.id == id)
+              n.copyWith(typeConfig: <String, Object?>{...n.typeConfig, ...patch})
+            else
+              n,
+        ]);
+      });
+
   /// 整列覆盖一张卡的 type_config（撤销改参数时要删掉原来没有的键，patch 做不到）。
   ///
   /// 走 NodeRepository.update（type_config 整列 `::jsonb` 覆盖），单语句不需要事务；

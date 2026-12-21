@@ -1,28 +1,31 @@
-// 提示词条「生成」与检查器的生成按钮同一道闸（util/generate_gate.dart）。
-//
-// 演示里撞到的：没配 API Key 时检查器的「生成」是灰的，提示词条的「生成」却点得动，点下去才报
-// 「生成失败」——提示词条只看了「提示词非空 + 不在途」。本文件钉四件：
-//   - 没配 Key：按钮点不动、挂检查器同一句原因（图像 / 视频各一句），⌘↵ 也什么都不发；
-//   - 判 Key 的供应商与检查器同一条链（节点已存 > 上次使用 > 第一个），不是生成路径的兜底默认；
-//   - 节点没存过供应商时，终稿把判 Key 的那个一并写进去——判的和用的是同一个；
-//   - 节点存过供应商时终稿不动它。
+// 提示词条的按钮和快捷键共用提示词、输入和 Key 检查。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkframe/core/di/logger.dart';
 import 'package:inkframe/core/di/preferences.dart';
+import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/models/app_preferences.dart';
+import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_selection_controller.dart';
 import 'package:inkframe/features/canvas/providers/current_canvas_id.dart';
 import 'package:inkframe/features/canvas/providers/inspector_submit_controller.dart';
 import 'package:inkframe/features/canvas/widgets/canvas_prompt_bar.dart';
+import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
 import 'package:inkframe/l10n/generated/app_localizations.dart';
 import 'package:inkframe/services/file_preferences_service.dart';
 
 import '../../../_harness/a11y.dart';
+import '../../../_harness/fake_canvas.dart';
+import '../../../_harness/fake_toast_service.dart';
 import '../../../_harness/test_app.dart';
+import '../../../helpers/recording_logger.dart';
 
 const String _openAi = 'openai-image';
 
@@ -42,12 +45,14 @@ const CanvasNode _video = CanvasNode(
   typeConfig: <String, Object?>{'prompt': 'a cat walks'},
 );
 
-class _Nodes extends CanvasNodesController {
-  _Nodes(this.node);
-  final CanvasNode node;
+late RecordingToastService _toast;
+
+class _LoadingEdges extends CanvasEdgesController {
+  _LoadingEdges(this.load);
+  final Future<List<CanvasEdge>> load;
 
   @override
-  Future<List<CanvasNode>> build(String canvasId) async => <CanvasNode>[node];
+  Future<List<CanvasEdge>> build(String canvasId) => load;
 }
 
 class _Selected extends CanvasSelectionController {
@@ -73,14 +78,25 @@ Future<void> _pump(
   CanvasNode node, {
   Set<String> keyed = const <String>{},
   String? lastImage,
+  List<CanvasEdge> edges = const [],
+  Future<List<CanvasEdge>>? loadingEdges,
+  RecordingLogger? logger,
 }) async {
+  _toast = RecordingToastService();
   await pumpInkApp(
     tester,
     const Scaffold(body: CanvasPromptBar(canvasId: 'cv1')),
     surfaceSize: const Size(900, 500),
     overrides: <Override>[
       currentCanvasIdProvider.overrideWith((ref) => 'cv1'),
-      canvasNodesControllerProvider.overrideWith(() => _Nodes(node)),
+      canvasNodesControllerProvider.overrideWith(() => FakeNodesController([
+        node,
+        const CanvasNode(id: 'source', label: 'A', type: CanvasNodeType.image, canvasId: 'cv1'),
+      ])),
+      canvasEdgesControllerProvider.overrideWith(() =>
+          loadingEdges == null ? FakeEdgesController(edges) : _LoadingEdges(loadingEdges)),
+      if (logger != null) loggerProvider.overrideWithValue(logger),
+      toastServiceProvider.overrideWithValue(_toast),
       canvasSelectionControllerProvider.overrideWith(_Selected.new),
       inspectorSubmitControllerProvider.overrideWith(_RecordingSubmit.new),
       inspectorHasApiKeyProvider.overrideWith(
@@ -103,15 +119,16 @@ String? _tooltip(WidgetTester tester) {
   return tester.widget<Tooltip>(tip).message;
 }
 
-Future<void> _ctrlEnterInField(WidgetTester tester) async {
+Future<void> _enterInField(WidgetTester tester, {bool meta = false}) async {
   await tester.tap(find.descendant(
     of: find.byType(CanvasPromptBar),
     matching: find.byType(TextField),
   ));
   await tester.pumpAndSettle();
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  final modifier = meta ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
+  await tester.sendKeyDownEvent(modifier);
   await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyUpEvent(modifier);
   await tester.pumpAndSettle();
 }
 
@@ -135,12 +152,76 @@ void main() {
     expect(_RecordingSubmit.calls, isEmpty, reason: '点下去不该发出去再报「生成失败」');
   });
 
-  testWidgets('没配 Key：提示词框里按 Ctrl+↵ 也什么都不发', (tester) async {
+  const frame = CanvasEdge(
+    id: 'frame',
+    canvasId: 'cv1',
+    sourceNodeId: 'source',
+    targetNodeId: 'n1',
+    edgeType: EdgeType.data,
+    role: EdgeRole.firstFrame,
+  );
+
+  testWidgets('加载时不拦，读取失败后禁用并解释，日志保留来源', (tester) async {
+    final load = Completer<List<CanvasEdge>>();
+    final logger = RecordingLogger();
+    await _pump(tester, _video, keyed: {'wanx-t2v'}, loadingEdges: load.future, logger: logger);
+    expect(_tooltip(tester), isNull);
+    load.completeError(const LocalIOError(extra: {'source_node_id': 'source'}));
+    await tester.pumpAndSettle();
+    expect(_tooltip(tester), en.errorLocalIO);
+    await _enterInField(tester);
+    expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [en.errorLocalIO]);
+    final warning = logger.byModule('canvas.generate').single;
+    expect(warning.extra?['source_node_id'], 'source');
+    expect(warning.extra?['reason'], 'local_io_error');
+  });
+
+  testWidgets('IN-2.3 首帧不可用，提示词快捷键只出一张说明卡', (tester) async {
+    final edges = [frame];
+    await _pump(tester, _video, edges: edges, keyed: {'wanx-i2v', 'wanx-t2v'});
+    expect(_tooltip(tester), en.errorUnresolvedInput);
+    expect(activatableFocus(tester, CanvasPromptBar.generateKey).canRequestFocus, isFalse);
+    await _enterInField(tester, meta: true);
+    expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [en.errorUnresolvedInput]);
+
+    final container = ProviderScope.containerOf(tester.element(find.byType(CanvasPromptBar)), listen: false);
+    edges.clear();
+    container.invalidate(canvasEdgesControllerProvider('cv1'));
+    await tester.pumpAndSettle();
+    expect(_tooltip(tester), isNull);
+    await tester.tap(find.byKey(CanvasPromptBar.generateKey));
+    await tester.pumpAndSettle();
+    expect(_RecordingSubmit.calls.single['provider_id'], 'wanx-t2v');
+  });
+
+  testWidgets('已选模型不用首帧，摘要旁提示但可以生成', (tester) async {
+    final saved = _video.copyWith(typeConfig: {
+      ..._video.typeConfig,
+      'provider_id': 'wanx-t2v',
+    });
+    await _pump(tester, saved, edges: const [frame], keyed: {'wanx-t2v'});
+    expect(find.textContaining(en.inspectorInputUnused), findsOneWidget);
+    await _enterInField(tester);
+    expect(_RecordingSubmit.calls, hasLength(1));
+    expect(_toast.shown, isEmpty);
+  });
+
+  testWidgets('空提示词快捷键只出一张说明卡', (tester) async {
+    await _pump(tester, _image.copyWith(typeConfig: const {}));
+    await _enterInField(tester);
+    expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [en.inspectorGenerateDisabledEmptyPrompt]);
+  });
+
+  testWidgets('没配 Key：提示词框里按 Ctrl+↵ 只出一张说明卡', (tester) async {
     await _pump(tester, _image);
 
-    await _ctrlEnterInField(tester);
+    await _enterInField(tester);
 
     expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [en.inspectorGenerateDisabledNoKey]);
   });
 
   testWidgets('视频节点没配 Key：原因用视频检查器那一句', (tester) async {
@@ -176,14 +257,14 @@ void main() {
     await _pump(tester, saved, keyed: <String>{'gemini-image'}, lastImage: 'gemini-image');
 
     expect(_tooltip(tester), en.inspectorGenerateDisabledNoKey);
-    await _ctrlEnterInField(tester);
+    await _enterInField(tester);
     expect(_RecordingSubmit.calls, isEmpty);
   });
 
   testWidgets('节点存过供应商且配了 Key：Ctrl+↵ 发出去，终稿不改写供应商', (tester) async {
     await _pump(tester, saved, keyed: <String>{_openAi});
 
-    await _ctrlEnterInField(tester);
+    await _enterInField(tester);
 
     expect(_RecordingSubmit.calls, <Map<String, Object?>>[
       <String, Object?>{'prompt': 'a cat'},

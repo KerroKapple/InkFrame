@@ -106,6 +106,7 @@ class BatchResultsGrid extends ConsumerWidget {
       (s) => batchSlotViewOf(s) == BatchSlotView.error,
     );
 
+    final source = hasFailed ? watchBatchSource(ref, resultNode) : null;
     final rows = <Widget>[];
     for (var i = 0; i < slots.length; i += 2) {
       if (i > 0) rows.add(const SizedBox(height: InkSpacing.s6));
@@ -146,6 +147,7 @@ class BatchResultsGrid extends ConsumerWidget {
                       batchResultsControllerProvider(resultNode.id).notifier,
                     )
                     .rerunFailed(configNodeId: configNodeId),
+                rerunSource: source,
               ),
             ),
             child: InkSecondaryButton(l.batchRerunFailed),
@@ -302,6 +304,7 @@ class _BatchSlotTile extends ConsumerWidget {
     final typo = context.inkTypography;
     final l = context.l10n;
     final String? configNodeId = node.sourceNodeId;
+    final source = view == BatchSlotView.error ? watchBatchSource(ref, node) : null;
 
     BatchResultsController controller() =>
         ref.read(batchResultsControllerProvider(node.id).notifier);
@@ -339,6 +342,7 @@ class _BatchSlotTile extends ConsumerWidget {
             context,
             ref,
             () => controller().rerun(configNodeId: configNodeId),
+            rerunSource: source,
           ),
         ),
       ),

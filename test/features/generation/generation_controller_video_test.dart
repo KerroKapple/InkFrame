@@ -19,6 +19,7 @@ import 'package:inkframe/core/interfaces/node_repository.dart';
 import 'package:inkframe/core/interfaces/secure_storage_service.dart';
 import 'package:inkframe/core/interfaces/style_lane_repository.dart';
 import 'package:inkframe/core/logging/logger_service.dart';
+import 'package:inkframe/core/models/app_preferences.dart';
 import 'package:inkframe/core/models/generation_task.dart';
 import 'package:inkframe/core/models/job_status.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
@@ -26,6 +27,7 @@ import 'package:inkframe/features/generation/generation_controller.dart';
 import 'package:inkframe/features/generation/models/job_state.dart';
 import 'package:inkframe/features/generation/providers/jobs_registry.dart';
 import 'package:inkframe/providers/provider_registry.dart';
+import 'package:inkframe/services/file_preferences_service.dart';
 
 import '../../_harness/fake_batch_result.dart';
 import '../../_harness/fake_character.dart';
@@ -337,9 +339,11 @@ void main() {
     FakeCharacterRepo? characters,
     FakeCharacterAssetService? characterAssets,
     LoggerService? logger,
+    String? lastVideo,
   }) =>
       GenerationController(
         logger: logger,
+        preferences: InMemoryPreferencesService(AppPreferences(lastVideoProviderId: lastVideo)),
         nodes: nodes,
         edges: edges,
         jobs: jobs,
@@ -730,6 +734,46 @@ void main() {
         'type': 'image',
         'node_role': 'config',
       };
+    });
+
+    test('IN-2.1 未存模型的首帧视频跳过文生视频模型', () async {
+      (nodes.rows[cfg]!['type_config']! as Map<String, Object?>).remove('provider_id');
+      registry = CachingProviderRegistry({
+        providerId: () => FakeProvider(capabilities: fakeVideoCapabilities(id: providerId)),
+        'frames': () => FakeProvider(
+          capabilities: fakeVideoCapabilities(
+            id: 'frames',
+            modes: const [GenerationMode.imageToVideo],
+            supportsFirstFrame: true,
+          ),
+        ),
+      });
+      await secure.store(SecureStorageKeys.providerApiKey('frames'), 'sk');
+      seedTake(1);
+      seedDataEdge(sourceId: 'A', targetId: cfg, role: 'first_frame');
+      await buildCtrl(lastVideo: providerId).submitFromConfigNode(cfg);
+      expect(queue.lastTask!.providerId, 'frames');
+      expect(queue.lastTask!.firstFramePath, endsWith('images/take1.png'));
+      expect(queue.lastTask!.mode, GenerationMode.imageToVideo);
+    });
+
+    test('未存模型时优先用上次的可用视频模型', () async {
+      (nodes.rows[cfg]!['type_config']! as Map<String, Object?>).remove('provider_id');
+      registry = CachingProviderRegistry({
+        'other': () => FakeProvider(capabilities: fakeVideoCapabilities(id: 'other')),
+        providerId: () => FakeProvider(capabilities: fakeVideoCapabilities(id: providerId)),
+      });
+      await buildCtrl(lastVideo: providerId).submitFromConfigNode(cfg);
+      expect(queue.lastTask!.providerId, providerId);
+    });
+
+    test('IN-2.3 首帧没有成片且缺 Key 时优先报输入错误', () async {
+      await secure.delete(SecureStorageKeys.providerApiKey(providerId));
+      seedDataEdge(sourceId: 'A', targetId: cfg, role: 'first_frame');
+      await expectLater(buildCtrl().submitFromConfigNode(cfg), throwsA(isA<UnresolvedInputError>()));
+      expect(jobs.creates, isEmpty);
+      expect(nodes.creates, isEmpty);
+      expect(queue.lastTask, isNull);
     });
 
     test('IN-2.1 IN-2.6 IN-3.1 首帧跟随最新图，提交后新图不改变请求和快照', () async {

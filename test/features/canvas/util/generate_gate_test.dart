@@ -1,6 +1,7 @@
 // generate_gate：检查器与提示词条共用的「生成」判据（纯函数）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/providers.dart';
+import 'package:inkframe/core/graph/input_resolver.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/util/generate_gate.dart';
@@ -25,6 +26,42 @@ void main() {
       );
       expect(generateBlockReason(promptEmpty: false, hasApiKey: true), isNull);
     });
+  });
+
+  test('IN-2.3 IN-2.4 提示词优先，其次输入，最后才是 Key', () {
+    const edge = (sourceNodeId: 'a', role: InputRole.reference);
+    GenerateBlockReason? reason(bool empty, UnresolvedReason why) =>
+        generateBlockReason(
+          promptEmpty: empty,
+          inputs: [UnresolvedInput(edge, why)],
+          hasApiKey: false,
+        );
+    for (final why in UnresolvedReason.values) {
+      expect(reason(true, why), GenerateBlockReason.emptyPrompt);
+      expect(
+        reason(false, why),
+        why == UnresolvedReason.slotNotUsed
+            ? GenerateBlockReason.missingApiKey
+            : GenerateBlockReason.unresolvedInput,
+      );
+    }
+  });
+
+  test('视频优先选能用所连图片的模型，保留已存选择', () {
+    final video = configProviderCandidates(CanvasNodeType.video, kAllProviderCapabilities);
+    String? choose(Set<InputRole> roles, {String? saved, String? last = 'wanx-t2v'}) =>
+        resolveConfigProviderId(
+          savedProviderId: saved,
+          lastUsedProviderId: last,
+          candidates: video,
+          imageRoles: roles,
+        );
+
+    expect(choose({InputRole.firstFrame}), 'wanx-i2v');
+    expect(choose({InputRole.lastFrame}, last: null), 'wanx-i2v');
+    expect(choose({InputRole.reference}), 'wanx-r2v');
+    expect(choose({InputRole.firstFrame}, saved: 'wanx-t2v'), 'wanx-t2v');
+    expect(choose({}, last: 'wanx-r2v'), 'wanx-r2v');
   });
 
   group('configProviderCandidates', () {
