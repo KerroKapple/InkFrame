@@ -374,6 +374,24 @@ abstract class AppLocalizations {
   /// **'Play'**
   String get inspectorResultPlay;
 
+  /// No description provided for @inspectorResultFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'from {name}'**
+  String inspectorResultFrom(String name);
+
+  /// No description provided for @inspectorResultDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} (deleted)'**
+  String inspectorResultDeleted(String source);
+
+  /// No description provided for @inspectorResultImageChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'{source} (image changed)'**
+  String inspectorResultImageChanged(String source);
+
   /// No description provided for @inspectorSeedHint.
   ///
   /// In en, this message translates to:

@@ -54,6 +54,24 @@
   "inspectorResultDimensionsLabel": "Dimensions",
   "inspectorResultLocateSource": "Locate source node",
   "inspectorResultPlay": "Play",
+  "inspectorResultFrom": "from {name}",
+  "@inspectorResultFrom": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "inspectorResultDeleted": "{source} (deleted)",
+  "@inspectorResultDeleted": {
+    "placeholders": {
+      "source": { "type": "String" }
+    }
+  },
+  "inspectorResultImageChanged": "{source} (image changed)",
+  "@inspectorResultImageChanged": {
+    "placeholders": {
+      "source": { "type": "String" }
+    }
+  },
   "inspectorSeedHint": "Random",
   "inspectorNegativePromptLabel": "Negative prompt",
   "inspectorNegativePromptHint": "What to avoid",

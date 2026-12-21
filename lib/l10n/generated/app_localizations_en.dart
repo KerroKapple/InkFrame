@@ -165,6 +165,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inspectorResultPlay => 'Play';
 
   @override
+  String inspectorResultFrom(String name) {
+    return 'from $name';
+  }
+
+  @override
+  String inspectorResultDeleted(String source) {
+    return '$source (deleted)';
+  }
+
+  @override
+  String inspectorResultImageChanged(String source) {
+    return '$source (image changed)';
+  }
+
+  @override
   String get inspectorSeedHint => 'Random';
 
   @override
