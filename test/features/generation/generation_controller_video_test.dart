@@ -858,8 +858,9 @@ void main() {
       await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
       seedRefImageNode(id: 'img', imageUrl: 'images/unused.png');
       seedDataEdge(sourceId: 'img', targetId: cfg, role: role);
+      final logger = RecordingLogger();
 
-      await buildCtrl().submitFromConfigNode(cfg);
+      await buildCtrl(logger: logger).submitFromConfigNode(cfg);
 
       final task = queue.lastTask!;
       expect(task.mode, GenerationMode.textToVideo);
@@ -867,6 +868,8 @@ void main() {
       expect(task.lastFramePath, isNull);
       expect(task.refImagePaths, isEmpty);
       expect(snapshotSources(), isEmpty);
+      final warn = logger.byModule('generation.inputs').single;
+      expect(warn.extra, {'source_node_id': 'img', 'role': role, 'provider_id': providerId});
     });
   }
 

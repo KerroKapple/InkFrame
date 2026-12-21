@@ -693,6 +693,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inspectorInputsEmpty => 'No input connections';
 
   @override
+  String get inspectorInputNoImage => 'No finished image yet';
+
+  @override
+  String get inspectorInputVideo => 'Source is a video';
+
+  @override
+  String get inspectorInputDeleted => 'Source deleted';
+
+  @override
+  String get inspectorInputUnused => 'Not used by this model';
+
+  @override
   String get inspectorRoleReference => 'Reference';
 
   @override

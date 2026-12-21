@@ -6,7 +6,7 @@ import '../../../core/interfaces/file_resolver_service.dart';
 import '../../../core/logging/logger_service.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../../canvas/models/canvas_node.dart';
-import '../../canvas/util/node_artifacts.dart';
+import '../../canvas/util/canvas_inputs.dart';
 import 'gen_inputs_snapshot.dart';
 
 /// 请求和快照共用同一次解析。首尾帧按入边顺序取第一张。
@@ -29,20 +29,13 @@ import 'gen_inputs_snapshot.dart';
   required List<String> characterIds,
   required LoggerService? logger,
 }) {
-  final inputs = InputResolver.resolve(
+  final inputs = resolveCanvasInputs(
     incoming: data.map((row) => (
       sourceNodeId: row.reqId(EdgeCol.sourceNodeId),
-      role: InputRole.values.firstWhere(
-        (role) => role.wire == row[EdgeCol.role],
-        orElse: () => InputRole.reference,
-      ),
+      wireRole: row[EdgeCol.role],
     )),
-    nodes: canvasRows.map(CanvasNodeMapping.fromRow).map(CanvasInputNode.new),
-    supportedRoles: {
-      if (caps.maxRefImages > 0) InputRole.reference,
-      if (caps.supportsFirstFrame) InputRole.firstFrame,
-      if (caps.supportsLastFrame) InputRole.lastFrame,
-    },
+    nodes: canvasRows.map(CanvasNodeMapping.fromRow),
+    caps: caps,
   );
 
   final refs = <String>[];
@@ -54,7 +47,19 @@ import 'gen_inputs_snapshot.dart';
     final source = input.sourceNodeId;
     switch (input) {
       case UnresolvedInput(:final reason):
-        if (reason == UnresolvedReason.slotNotUsed) continue;
+        if (reason == UnresolvedReason.slotNotUsed) {
+          // 检查器输入行同时标「此模型不使用」。
+          logger?.warn(
+            'generation.inputs',
+            'input not used by this provider',
+            extra: {
+              'source_node_id': source,
+              'role': role.wire,
+              'provider_id': caps.providerId,
+            },
+          );
+          continue;
+        }
         throw UnresolvedInputError(extra: {'source_node_id': source, 'reason': reason.name});
       case ResolvedText(:final text):
         if (text.isNotEmpty) {

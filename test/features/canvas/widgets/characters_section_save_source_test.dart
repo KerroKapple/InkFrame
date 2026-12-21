@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/character_assets.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
+import 'package:inkframe/core/di/providers.dart';
 import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
@@ -133,16 +134,18 @@ void main() {
         body: SingleChildScrollView(
           child: CharactersSection(
             targetNode: node,
-            selectedCaps: fakeVideoCapabilities(
-              id: 'kling-v3-omni',
-              maxRefImages: 4,
-              supportsFirstFrame: true,
-            ),
             requireImageToImageMode: false,
           ),
         ),
       ),
       overrides: [
+        providerCapabilitiesListProvider.overrideWithValue([
+          fakeVideoCapabilities(
+            id: 'kling-v3-omni',
+            maxRefImages: 4,
+            supportsFirstFrame: true,
+          ),
+        ]),
         nodeRepositoryProvider.overrideWith((ref) async => nodeRepo),
         edgeRepositoryProvider.overrideWith((ref) async => edgeRepo),
         characterRepositoryProvider.overrideWith((ref) async => charRepo),

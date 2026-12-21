@@ -618,7 +618,6 @@ void main() {
               type: CanvasNodeType.image,
               projectId: _kProjectId,
             ),
-            selectedCaps: null,
             requireImageToImageMode: true,
           ),
         ),

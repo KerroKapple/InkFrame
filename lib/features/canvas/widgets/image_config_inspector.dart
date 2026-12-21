@@ -349,7 +349,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
           title: l.inspectorGroupKeyframes,
           children: [
             if (widget.node.canvasId != null)
-              NodeInputsSection(targetNode: widget.node, selectedCaps: selected),
+              NodeInputsSection(targetNode: widget.node),
             // 负向提示词（provider supportsNegativePrompt 才显示）
             if (selected != null && selected.supportsNegativePrompt)
               InspectorRow(
@@ -421,7 +421,6 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
                 padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12),
                 child: CharactersSection(
                   targetNode: widget.node,
-                  selectedCaps: selected,
                   // image 维持原门：maxRefImages>0 且 imageToImage（CH-2 抽共享后参数化）。
                   requireImageToImageMode: true,
                 ),

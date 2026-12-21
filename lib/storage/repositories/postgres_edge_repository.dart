@@ -64,7 +64,7 @@ class PostgresEdgeRepository with BaseRepository implements EdgeRepository {
         Sql.named(
           '$_selectAlive '
           'WHERE e.canvas_id = @cid AND e.deleted_at IS NULL '
-          'ORDER BY e.sort_order ASC, e.created_at ASC',
+          'ORDER BY e.sort_order ASC, e.created_at ASC, e.id ASC',
         ),
         parameters: <String, Object?>{'cid': canvasId},
       );

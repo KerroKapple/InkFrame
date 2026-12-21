@@ -280,6 +280,10 @@
 
   "inspectorInputsLabel": "Inputs",
   "inspectorInputsEmpty": "No input connections",
+  "inspectorInputNoImage": "No finished image yet",
+  "inspectorInputVideo": "Source is a video",
+  "inspectorInputDeleted": "Source deleted",
+  "inspectorInputUnused": "Not used by this model",
   "inspectorRoleReference": "Reference",
   "inspectorRoleFirstFrame": "First frame",
   "inspectorRoleLastFrame": "Last frame",

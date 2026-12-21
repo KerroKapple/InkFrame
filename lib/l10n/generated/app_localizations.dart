@@ -1280,6 +1280,30 @@ abstract class AppLocalizations {
   /// **'No input connections'**
   String get inspectorInputsEmpty;
 
+  /// No description provided for @inspectorInputNoImage.
+  ///
+  /// In en, this message translates to:
+  /// **'No finished image yet'**
+  String get inspectorInputNoImage;
+
+  /// No description provided for @inspectorInputVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Source is a video'**
+  String get inspectorInputVideo;
+
+  /// No description provided for @inspectorInputDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Source deleted'**
+  String get inspectorInputDeleted;
+
+  /// No description provided for @inspectorInputUnused.
+  ///
+  /// In en, this message translates to:
+  /// **'Not used by this model'**
+  String get inspectorInputUnused;
+
   /// No description provided for @inspectorRoleReference.
   ///
   /// In en, this message translates to:

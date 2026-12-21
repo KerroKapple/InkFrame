@@ -10,18 +10,30 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkframe/core/constants/take_keys.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
+import 'package:inkframe/core/di/preferences.dart';
+import 'package:inkframe/core/di/providers.dart';
 import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
+import 'package:inkframe/core/graph/input_resolver.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/core/interfaces/toast_service.dart';
+import 'package:inkframe/core/models/app_preferences.dart';
 import 'package:inkframe/core/models/cost_model.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart' as caps;
 import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
+import 'package:inkframe/features/canvas/providers/inspector_pending_config.dart';
+import 'package:inkframe/features/canvas/providers/node_inputs.dart';
 import 'package:inkframe/features/canvas/widgets/node_inputs_section.dart';
 import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
+import 'package:inkframe/services/file_preferences_service.dart';
+import 'package:inkframe/theme/app_theme.dart';
 import 'package:inkframe/theme/components/ink_error_banner.dart';
 import 'package:inkframe/theme/primitives/ink_dashed_slot.dart';
 
@@ -154,22 +166,24 @@ void main() {
     toast = RecordingToastService();
   });
 
-  /// 预置一个 source result 节点 + 指向 target 的 data 边，返回 (targetNode, edgeId)。
+  /// 预置一条数据入边。
   Future<({CanvasNode target, String edgeId})> seed({
     String role = 'reference',
+    String sourceRole = 'result',
+    CanvasNodeType targetType = CanvasNodeType.video,
     String sourceLabel = 'SrcNode',
     Map<String, Object?> sourceTypeConfig = const <String, Object?>{},
   }) async {
     final sourceId = await nodeRepo.create(
       canvasId: _kCanvasId,
       type: 'image',
-      nodeRole: 'result',
+      nodeRole: sourceRole,
       label: sourceLabel,
       typeConfig: sourceTypeConfig,
     );
     final targetId = await nodeRepo.create(
       canvasId: _kCanvasId,
-      type: 'video',
+      type: targetType.name,
       nodeRole: 'config',
       label: 'cfg',
     );
@@ -183,7 +197,7 @@ void main() {
     final target = CanvasNode(
       id: targetId,
       label: 'cfg',
-      type: CanvasNodeType.video,
+      type: targetType,
       role: NodeRole.config,
       canvasId: _kCanvasId,
       projectId: _kProjectId,
@@ -194,15 +208,24 @@ void main() {
   Future<void> pump(
     WidgetTester tester,
     CanvasNode target,
-    caps.ProviderCapabilities? selectedCaps,
-  ) async {
+    caps.ProviderCapabilities first, {
+    List<caps.ProviderCapabilities> others = const [],
+    String? lastVideo,
+  }) async {
     await pumpInkApp(
       tester,
       Scaffold(
-        body: NodeInputsSection(targetNode: target, selectedCaps: selectedCaps),
+        body: SizedBox(
+          width: 301,
+          child: NodeInputsSection(targetNode: target),
+        ),
       ),
       locale: const Locale('en'),
       overrides: [
+        providerCapabilitiesListProvider.overrideWithValue([first, ...others]),
+        preferencesServiceProvider.overrideWithValue(
+          InMemoryPreferencesService(AppPreferences(lastVideoProviderId: lastVideo)),
+        ),
         nodeRepositoryProvider.overrideWith((ref) async => nodeRepo),
         edgeRepositoryProvider.overrideWith((ref) async => edgeRepo),
         fileResolverServiceProvider.overrideWithValue(_FakeResolver()),
@@ -211,6 +234,173 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  ProviderContainer containerOf(WidgetTester tester) => ProviderScope.containerOf(
+    tester.element(find.byType(NodeInputsSection)),
+    listen: false,
+  );
+
+  String thumbPath(WidgetTester tester) {
+    final image = tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+    return (image.imageProvider as FileImage).file.path;
+  }
+
+  testWidgets('IN-4.1 首帧跟随上游当前 take，原地切换缩略图和编号', (tester) async {
+    final s = await seed(role: 'first_frame', sourceRole: 'config');
+    final source = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
+    Future<String> addTake(int number) async {
+      final id = await nodeRepo.create(
+        canvasId: _kCanvasId,
+        type: 'image',
+        nodeRole: 'result',
+        sourceNodeId: source,
+        typeConfig: {'image_url': 'images/$number.png'},
+      );
+      nodeRepo.rows[id]!['created_at'] = DateTime.utc(2026, 1, number);
+      return id;
+    }
+
+    await addTake(2);
+    final first = await addTake(1);
+    await pump(tester, s.target, _bothFramesCaps);
+    expect(find.text('SrcNode · take 2'), findsOneWidget);
+    expect(thumbPath(tester), endsWith('images/2.png'));
+
+    await containerOf(tester)
+        .read(canvasNodesControllerProvider(_kCanvasId).notifier)
+        .replaceTypeConfig(source, {TakeKeys.pinnedResultId: first});
+    await tester.pump();
+    expect(find.text('SrcNode · take 1'), findsOneWidget);
+    expect(thumbPath(tester), endsWith('images/1.png'));
+  });
+
+  testWidgets('IN-4.1 只按顺序解析数据入边，上次模型不可用时选首个视频模型', (tester) async {
+    final s = await seed(role: 'last_frame', sourceTypeConfig: {'image_url': 'last.png'});
+    final source = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
+    final first = await edgeRepo.create(
+      canvasId: _kCanvasId,
+      sourceNodeId: source,
+      targetNodeId: s.target.id,
+      edgeType: 'data',
+      role: 'first_frame',
+      sortOrder: -1,
+    );
+    await edgeRepo.create(
+      canvasId: _kCanvasId,
+      sourceNodeId: source,
+      targetNodeId: s.target.id,
+      edgeType: 'narrative',
+    );
+    await pump(
+      tester,
+      s.target,
+      _imageCaps,
+      others: [_firstFrameOnlyCaps, _bothFramesCaps],
+      lastVideo: 'removed',
+    );
+    final inputs = containerOf(tester).read(nodeInputsProvider(s.target));
+    expect(inputs.caps, _firstFrameOnlyCaps);
+    expect(inputs.rows.map((row) => row.edge.id), [first, s.edgeId]);
+    expect(inputs.rows.first.resolution, isA<ResolvedImage>());
+    expect(inputs.rows.last.resolution, isA<UnresolvedInput>());
+    expect(thumbPath(tester), endsWith('last.png'));
+  });
+
+  testWidgets('IN-4.1 移除后撤销，同序参考图仍按生成顺序显示', (tester) async {
+    final s = await seed(
+      targetType: CanvasNodeType.image,
+      sourceTypeConfig: {'image_url': 'first.png'},
+    );
+    final second = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'result',
+      typeConfig: {'image_url': 'second.png'},
+    );
+    final secondEdge = await edgeRepo.create(
+      canvasId: _kCanvasId,
+      sourceNodeId: second,
+      targetNodeId: s.target.id,
+      edgeType: 'data',
+    );
+    await pump(tester, s.target, _imageCaps);
+    final container = containerOf(tester);
+    final ctrl = container.read(canvasEdgesControllerProvider(_kCanvasId).notifier);
+    final removed = await ctrl.removeEdge(s.edgeId);
+    await tester.pump();
+    expect(thumbPath(tester), endsWith('second.png'));
+    await ctrl.restore(removed!);
+    await tester.pumpAndSettle();
+    final inputs = container.read(nodeInputsProvider(s.target));
+    expect(inputs.rows.map((row) => row.edge.id), [s.edgeId, secondEdge]);
+    expect((inputs.rows.first.resolution as ResolvedImage).storedPath, 'first.png');
+  });
+
+  testWidgets('IN-4.2 未完成、视频、已删除的来源各有原因，文本保持原样', (tester) async {
+    final s = await seed(sourceRole: 'config', targetType: CanvasNodeType.image);
+    final video = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'video',
+      nodeRole: 'result',
+      typeConfig: {'video_url': 'clip.mp4', 'image_url': 'poster.png'},
+    );
+    final text = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'text',
+      nodeRole: 'config',
+      label: 'Notes',
+    );
+    for (final id in [video, text, 'missing']) {
+      await edgeRepo.create(
+        canvasId: _kCanvasId,
+        sourceNodeId: id,
+        targetNodeId: s.target.id,
+        edgeType: 'data',
+      );
+    }
+    await pump(tester, s.target, _imageCaps);
+    expect(find.text('No finished image yet'), findsOneWidget);
+    expect(find.text('Source is a video'), findsOneWidget);
+    expect(find.text('Notes'), findsOneWidget);
+    expect(find.text('Source deleted'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    expect(find.text('Inputs (0/1)'), findsOneWidget);
+    expect(find.byIcon(Icons.link_off), findsNWidgets(4));
+
+    await tester.tap(find.byIcon(Icons.link_off).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Source deleted'), findsNothing);
+    expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(3));
+  });
+
+  testWidgets('IN-4.2 尾帧按上次使用、节点保存和待写补丁切换', (tester) async {
+    final s = await seed(
+      role: 'last_frame',
+      sourceTypeConfig: {'image_url': 'last.png'},
+    );
+    await pump(
+      tester,
+      s.target,
+      _imageCaps,
+      others: [_firstFrameOnlyCaps, _bothFramesCaps],
+      lastVideo: _bothFramesCaps.providerId,
+    );
+    expect(thumbPath(tester), endsWith('last.png'));
+    final container = containerOf(tester);
+    await container
+        .read(canvasNodesControllerProvider(_kCanvasId).notifier)
+        .replaceTypeConfig(s.target.id, {'provider_id': _firstFrameOnlyCaps.providerId});
+    await tester.pump();
+    final unused = find.text('Not used by this model');
+    expect(tester.widget<Text>(unused).style?.color, tester.element(unused).inkColors.fg5);
+    expect(find.byType(Image), findsNothing);
+    container
+        .read(inspectorPendingConfigProvider(s.target.id).notifier)
+        .merge({'provider_id': _bothFramesCaps.providerId});
+    await tester.pump();
+    expect(find.text('Not used by this model'), findsNothing);
+    expect(thumbPath(tester), endsWith('last.png'));
+  });
 
   testWidgets('渲染 data 入边：来源 label + role 下拉 + 移除按钮', (tester) async {
     final s = await seed();
@@ -248,7 +438,7 @@ void main() {
   });
 
   testWidgets('图像能力（无首尾帧）→ 下拉只有 Reference', (tester) async {
-    final s = await seed();
+    final s = await seed(targetType: CanvasNodeType.image);
     await pump(tester, s.target, _imageCaps);
 
     await tester.tap(find.byType(DropdownButton<EdgeRole>));
@@ -268,9 +458,11 @@ void main() {
     expect(find.text('Last frame'), findsOneWidget);
   });
 
-  testWidgets('切 role → updateRole 落库为 first_frame', (tester) async {
-    final s = await seed();
+  testWidgets('IN-4.1 切到首帧后落库并显示缩略图', (tester) async {
+    final s = await seed(sourceTypeConfig: {'image_url': 'images/a.png'});
     await pump(tester, s.target, _bothFramesCaps);
+    expect(find.text('Not used by this model'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
 
     await tester.tap(find.byType(DropdownButton<EdgeRole>));
     await tester.pumpAndSettle();
@@ -278,6 +470,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(edgeRepo.rows[s.edgeId]!['role'], 'first_frame');
+    expect(thumbPath(tester), endsWith('images/a.png'));
+    expect(find.text('Not used by this model'), findsNothing);
   });
 
   testWidgets('点移除 → 边被删除', (tester) async {
@@ -308,30 +502,38 @@ void main() {
   });
 
   group('B3 参考图 UI 补完', () {
-    testWidgets('maxRefImages>0 → 标签带 n/max 计数', (tester) async {
-      final s = await seed();
+    testWidgets('IN-2.7 未完成的参考图不占配额', (tester) async {
+      final s = await seed(targetType: CanvasNodeType.image);
       await pump(tester, s.target, _imageCaps); // maxRefImages: 1
-
-      expect(find.text('Inputs (1/1)'), findsOneWidget);
-    });
-
-    testWidgets('first/last_frame 边不计入 n/max（只数 reference）', (tester) async {
-      final s = await seed(role: 'first_frame');
-      await pump(tester, s.target, _bothFramesCaps);
-      // _bothFramesCaps maxRefImages=0 → 无计数；换 imageCaps 验证计 0
-      await pump(tester, s.target, _imageCaps);
 
       expect(find.text('Inputs (0/1)'), findsOneWidget);
     });
 
-    testWidgets('reference 边超出 maxRefImages → 显示忽略警告', (tester) async {
-      final s = await seed();
+    testWidgets('IN-2.7 不支持的首帧不计入 n/max', (tester) async {
+      final s = await seed(
+        role: 'first_frame',
+        targetType: CanvasNodeType.image,
+        sourceTypeConfig: {'image_url': 'images/a.png'},
+      );
+      await pump(tester, s.target, _imageCaps);
+
+      expect(find.text('Inputs (0/1)'), findsOneWidget);
+      expect(find.text('Not used by this model'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    });
+
+    testWidgets('IN-2.7 两张已解析的参考图超限时显示警告', (tester) async {
+      final s = await seed(
+        targetType: CanvasNodeType.image,
+        sourceTypeConfig: {'image_url': 'images/a.png'},
+      );
       // 第二条 reference 边
       final src2 = await nodeRepo.create(
         canvasId: _kCanvasId,
         type: 'image',
         nodeRole: 'result',
         label: 'Src2',
+        typeConfig: {'image_url': 'images/b.png'},
       );
       await edgeRepo.create(
         canvasId: _kCanvasId,
@@ -347,7 +549,7 @@ void main() {
     });
 
     testWidgets('未超限 → 无忽略警告', (tester) async {
-      final s = await seed();
+      final s = await seed(targetType: CanvasNodeType.image);
       await pump(tester, s.target, _imageCaps);
 
       expect(find.textContaining('Exceeds provider limit'), findsNothing);
@@ -368,20 +570,23 @@ void main() {
       expect(find.text('No input connections'), findsOneWidget);
     });
 
-    testWidgets('来源节点有 image_url → 行内缩略图（缺文件走占位不崩）', (tester) async {
+    testWidgets('IN-4.1 单张首帧显示成片和缩略图（缺文件走占位不崩）', (tester) async {
       final s = await seed(
+        role: 'first_frame',
         sourceTypeConfig: <String, Object?>{'image_url': 'images/a.png'},
       );
       await pump(tester, s.target, _bothFramesCaps);
 
       expect(find.byType(Image), findsOneWidget);
+      expect(find.text('SrcNode · final'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('来源节点无 image_url → 不渲染缩略图', (tester) async {
-      final s = await seed();
+    testWidgets('IN-4.2 首帧没有成片时给出原因，不渲染缩略图', (tester) async {
+      final s = await seed(role: 'first_frame');
       await pump(tester, s.target, _bothFramesCaps);
 
+      expect(find.text('No finished image yet'), findsOneWidget);
       expect(find.byType(Image), findsNothing);
     });
   });
@@ -399,10 +604,7 @@ void main() {
       await pumpInkApp(
         tester,
         const Scaffold(
-          body: NodeInputsSection(
-            targetNode: target,
-            selectedCaps: _bothFramesCaps,
-          ),
+          body: NodeInputsSection(targetNode: target),
         ),
         locale: const Locale('en'),
         overrides: [

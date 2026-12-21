@@ -274,6 +274,10 @@
 
   "inspectorInputsLabel": "输入",
   "inspectorInputsEmpty": "无输入连线",
+  "inspectorInputNoImage": "上游还没有成片",
+  "inspectorInputVideo": "上游是视频",
+  "inspectorInputDeleted": "来源已删除",
+  "inspectorInputUnused": "此模型不使用",
   "inspectorRoleReference": "参考帧",
   "inspectorRoleFirstFrame": "起始帧",
   "inspectorRoleLastFrame": "结束帧",

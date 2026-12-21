@@ -28,14 +28,12 @@ import '../../../theme/primitives/ink_dashed_slot.dart';
 import '../../../theme/tokens.dart';
 import '../../gallery/providers/gallery_graph_provider.dart';
 import '../../notifications/providers/toast_service_provider.dart';
-import '../models/canvas_edge.dart';
 import '../models/canvas_node.dart';
 import '../models/character.dart';
-import '../providers/canvas_edges_controller.dart';
-import '../providers/canvas_nodes_controller.dart';
 import '../providers/characters_controller.dart';
 import '../providers/inspector_submit_controller.dart';
 import '../providers/left_rail_state.dart';
+import '../providers/node_inputs.dart';
 import '../util/ref_image_budget.dart';
 
 /// 项目级角色一致性：把可复用角色挂到本 config 节点（写 type_config.character_ids），
@@ -44,12 +42,10 @@ class CharactersSection extends ConsumerStatefulWidget {
   const CharactersSection({
     super.key,
     required this.targetNode,
-    required this.selectedCaps,
     required this.requireImageToImageMode,
   });
 
   final CanvasNode targetNode;
-  final ProviderCapabilities? selectedCaps;
 
   /// image inspector 传 true（维持原门）；video inspector 传 false（CH-1 口径）。
   final bool requireImageToImageMode;
@@ -79,8 +75,7 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     inspectorSubmitControllerProvider(widget.targetNode.id).notifier,
   );
 
-  bool get _supportsRefs {
-    final caps = widget.selectedCaps;
+  bool _supportsRefs(ProviderCapabilities? caps) {
     if (caps == null || caps.maxRefImages <= 0) return false;
     return !widget.requireImageToImageMode ||
         caps.modes.contains(GenerationMode.imageToImage);
@@ -121,44 +116,13 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     }
   }
 
-  /// 入边的两个判据一次算完（同一份 edges/nodes，别各 watch 一遍各扫一遍）。
-  /// 两个字段各自的"为什么"写在 [_InputsView] 上。
-  _InputsView _inputsView() {
-    final canvasId = widget.targetNode.canvasId;
-    if (canvasId == null) return const _InputsView(null, 0);
-    final edges =
-        ref.watch(canvasEdgesControllerProvider(canvasId)).valueOrNull ??
-        const <CanvasEdge>[];
-    final nodes =
-        ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull ??
-        const <CanvasNode>[];
-    final nodesById = {for (final n in nodes) n.id: n};
-
-    CanvasNode? saveSource;
-    var edgeRefCount = 0;
-    for (final e in edges) {
-      if (e.targetNodeId != widget.targetNode.id ||
-          e.edgeType != EdgeType.data) {
-        continue;
-      }
-      final src = nodesById[e.sourceNodeId];
-      if (src == null || !(src.imageUrl?.isNotEmpty ?? false)) continue;
-      saveSource ??= src;
-      // 配额只认 reference：首/尾帧走 firstFramePath/lastFramePath 两个独立字段，
-      // 不进 refImagePaths（全家 refImagesIncludeKeyframes=false），不挤角色图。
-      // 只数"真有图"的边——没有图的边在生成侧也解析不出参考图，不该占格子。
-      if (e.role == EdgeRole.reference) edgeRefCount++;
-    }
-    return _InputsView(saveSource, edgeRefCount);
-  }
-
   /// 挂载角色对参考图配额的消耗（按 `character_ids` 顺序 = 注入次序）。
   /// 口径与 `GenerationController._injectCharacterRefs` 同源，见 util/ref_image_budget.dart。
-  RefImageBudgetPlan _refBudget(List<Character> all, int edgeRefCount) {
+  RefImageBudgetPlan _refBudget(List<Character> all, NodeInputs inputs) {
     final byId = {for (final c in all) c.id: c};
     return planRefImageBudget(
-      limit: widget.selectedCaps?.maxRefImages ?? 0,
-      edgeRefCount: edgeRefCount,
+      limit: inputs.caps?.maxRefImages ?? 0,
+      edgeRefCount: inputs.refCount,
       characters: <CharacterRefDemand>[
         for (final id in _attachedIds)
           if (byId[id] case final Character c)
@@ -180,12 +144,15 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     final typo = context.inkTypography;
     final charactersAsync = ref.watch(charactersControllerProvider(projectId));
     final characters = charactersAsync.valueOrNull ?? const <Character>[];
-    final inputs = _inputsView();
-    final saveSource = inputs.saveSource;
-    // 配额提示只在真会注入时说（不支持参考图时已有 inspectorCharactersUnsupported）。
-    final budget = _supportsRefs
-        ? _refBudget(characters, inputs.edgeRefCount)
-        : null;
+    final inputs = ref.watch(nodeInputsProvider(widget.targetNode));
+    // 存为角色仍取第一条自带图片的来源，不限输入口。
+    final saveSource = inputs.rows
+        .map((row) => row.source)
+        .whereType<CanvasNode>()
+        .where((source) => source.imageUrl != null)
+        .firstOrNull;
+    final supportsRefs = _supportsRefs(inputs.caps);
+    final budget = supportsRefs ? _refBudget(characters, inputs) : null;
     final shortfall = budget?.shortfall ?? const <CharacterRefOutcome>[];
 
     return Column(
@@ -217,7 +184,7 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
           ],
         ),
         const SizedBox(height: InkSpacing.xs),
-        if (!_supportsRefs)
+        if (!supportsRefs)
           Padding(
             padding: const EdgeInsets.only(bottom: InkSpacing.xs),
             child: Text(
@@ -384,28 +351,6 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
       cancelLabel: ctx.l10n.commonCancel,
     ),
   );
-}
-
-/// data 入边扫一遍得到的两个判据。
-@immutable
-class _InputsView {
-  const _InputsView(this.saveSource, this.edgeRefCount);
-
-  /// 第一条**带 image_url 的 data 入边**的源节点（"存为角色"的来源）。
-  ///
-  /// 【为什么不看 role】（CH-2 残留①）边的 role 说的是「这张图在生成里当什么用」
-  /// ——首帧、尾帧还是参考图；而"存为角色"只是「把这张图留下来复用」，跟它在本次
-  /// 生成里的用途无关。此前这里要求 role==reference，而 image→video 的默认连线是
-  /// first_frame（`link_action_controller._defaultRole`），于是正常连法下按钮恒灰，
-  /// 用户必须先把边切成 reference 才存得了——等于这个功能在默认路径上不存在。
-  ///
-  /// 选第一条有图的入边 = 检查器「关键帧」组里最上面那一行：两处读的是同一份
-  /// `canvasEdgesControllerProvider`，而它的顺序来自 `ORDER BY sort_order, created_at`，
-  /// 所以"存哪一张"是用户看得到的，不是隐式优先级。
-  final CanvasNode? saveSource;
-
-  /// 占参考图配额的入边张数（只数 reference，见 util/ref_image_budget.dart 头注）。
-  final int edgeRefCount;
 }
 
 /// 角色 chip 缩略图边长（正方形裁切）。

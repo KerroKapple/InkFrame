@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/file_resolver.dart';
+import '../../../core/graph/input_resolver.dart';
 import '../../../core/interfaces/file_resolver_service.dart';
 import '../../../core/models/provider_capabilities.dart';
 import '../../../l10n/l10n_x.dart';
@@ -21,7 +22,7 @@ import '../../../theme/tokens.dart';
 import '../models/canvas_edge.dart';
 import '../models/canvas_node.dart';
 import '../providers/canvas_edges_controller.dart';
-import '../providers/canvas_nodes_controller.dart';
+import '../providers/node_inputs.dart';
 import '../util/canvas_edge_delete.dart';
 import 'inspector_rows.dart';
 
@@ -30,25 +31,17 @@ const double _kThumbW = 40;
 const double _kThumbH = 24;
 
 class NodeInputsSection extends ConsumerWidget {
-  const NodeInputsSection({
-    super.key,
-    required this.targetNode,
-    required this.selectedCaps,
-  });
+  const NodeInputsSection({super.key, required this.targetNode});
 
   final CanvasNode targetNode;
-  final ProviderCapabilities? selectedCaps;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final canvasId = targetNode.canvasId!;
     final colors = context.inkColors;
     final typo = context.inkTypography;
 
-    final edgesAsync = ref.watch(canvasEdgesControllerProvider(canvasId));
-    final nodesAsync = ref.watch(canvasNodesControllerProvider(canvasId));
-    // 入边/节点任一加载失败 → 错误横幅（此前静默降级为空 = 误报"无入边"）。
-    final loadError = edgesAsync.error ?? nodesAsync.error;
+    final inputs = ref.watch(nodeInputsProvider(targetNode));
+    final loadError = inputs.loadError;
     if (loadError != null) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12),
@@ -65,18 +58,8 @@ class NodeInputsSection extends ConsumerWidget {
         ),
       );
     }
-    final edges = edgesAsync.valueOrNull ?? const <CanvasEdge>[];
-    final nodes = nodesAsync.valueOrNull ?? const <CanvasNode>[];
-    final nodesById = {for (final n in nodes) n.id: n};
-
-    final inputs = edges
-        .where(
-          (e) => e.targetNodeId == targetNode.id && e.edgeType == EdgeType.data,
-        )
-        .toList();
-    // 首/尾帧不占参考图配额，计数只数 reference。
-    final refCount = inputs.where((e) => e.role == EdgeRole.reference).length;
-    final maxRefs = selectedCaps?.maxRefImages ?? 0;
+    final refCount = inputs.refCount;
+    final maxRefs = inputs.caps?.maxRefImages ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -90,7 +73,7 @@ class NodeInputsSection extends ConsumerWidget {
             style: typo.meta.copyWith(color: colors.fg5),
           ),
         ),
-        if (inputs.isEmpty)
+        if (inputs.rows.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12),
             child: InkDashedSlot(
@@ -101,13 +84,11 @@ class NodeInputsSection extends ConsumerWidget {
             ),
           )
         else ...[
-          for (final edge in inputs)
+          for (final row in inputs.rows)
             _InputRow(
-              edge: edge,
-              source: nodesById[edge.sourceNodeId],
-              canvasId: canvasId,
-              roleOptions: _roleOptions(edge.role),
-              thumbPath: _thumbPathFor(ref, nodesById[edge.sourceNodeId]),
+              row: row,
+              roleOptions: _roleOptions(row.edge.role, inputs.caps),
+              thumbPath: _thumbPathFor(ref, row.resolution),
             ),
           if (maxRefs > 0 && refCount > maxRefs)
             Padding(
@@ -124,7 +105,7 @@ class NodeInputsSection extends ConsumerWidget {
 
   /// 可选 role：reference 恒可选；首/尾帧看 provider 能力位；
   /// 当前值不在允许集也保留（旧数据/能力切换后不崩、可见可改）。
-  List<EdgeRole> _roleOptions(EdgeRole current) {
+  List<EdgeRole> _roleOptions(EdgeRole current, ProviderCapabilities? selectedCaps) {
     final options = <EdgeRole>[
       EdgeRole.reference,
       if (selectedCaps?.supportsFirstFrame ?? false) EdgeRole.firstFrame,
@@ -134,18 +115,15 @@ class NodeInputsSection extends ConsumerWidget {
     return options;
   }
 
-  /// 来源节点缩略图绝对路径；无图 / 无 projectId / 越权路径 → null 不渲染。
-  String? _thumbPathFor(WidgetRef ref, CanvasNode? source) {
-    final rel = source?.imageUrl;
+  String? _thumbPathFor(WidgetRef ref, InputResolution input) {
+    if (input is! ResolvedImage) return null;
     final projectId = targetNode.projectId;
     final canvasId = targetNode.canvasId;
-    if (rel == null || rel.isEmpty || projectId == null || canvasId == null) {
-      return null;
-    }
+    if (projectId == null || canvasId == null) return null;
     try {
       return ref
           .read(fileResolverServiceProvider)
-          .resolve(projectId: projectId, canvasId: canvasId, relativePath: rel)
+          .resolve(projectId: projectId, canvasId: canvasId, relativePath: input.storedPath)
           .path;
     } on PathSecurityError {
       return null;
@@ -155,16 +133,12 @@ class NodeInputsSection extends ConsumerWidget {
 
 class _InputRow extends ConsumerWidget {
   const _InputRow({
-    required this.edge,
-    required this.source,
-    required this.canvasId,
+    required this.row,
     required this.roleOptions,
     required this.thumbPath,
   });
 
-  final CanvasEdge edge;
-  final CanvasNode? source;
-  final String canvasId;
+  final NodeInputRow row;
   final List<EdgeRole> roleOptions;
   final String? thumbPath;
 
@@ -178,15 +152,25 @@ class _InputRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.inkColors;
     final typo = context.inkTypography;
+    final edge = row.edge;
+    final canvasId = edge.canvasId;
     final ctrl = ref.read(canvasEdgesControllerProvider(canvasId).notifier);
-    final sourceLabel = source?.label.isNotEmpty == true
-        ? source!.label
-        : (source?.id ?? edge.sourceNodeId);
+    final source = row.source;
+    final name = source != null && source.label.isNotEmpty ? source.label : edge.sourceNodeId;
+    final input = row.resolution;
+    final number = row.takeNumber;
+    final l = context.l10n;
+    final label = input is ResolvedImage
+        ? (number == null ? l.leftRailAssetFinal(name) : l.leftRailAssetTake(name, number))
+        : name;
 
-    return SizedBox(
-      height: 26,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: InkSpacing.s26),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12),
+        padding: EdgeInsets.symmetric(
+          horizontal: InkSpacing.s12,
+          vertical: input is ResolvedText ? 0 : InkSpacing.xs,
+        ),
         child: Row(
           children: [
             // 角色列（96px）：稿上的行标签就是角色名，这里是可改的下拉。
@@ -226,11 +210,28 @@ class _InputRow extends ConsumerWidget {
               const SizedBox(width: InkSpacing.sm),
             ],
             Expanded(
-              child: Text(
-                sourceLabel,
-                style: typo.mono.copyWith(color: colors.fg2),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: typo.mono.copyWith(color: colors.fg2),
+                    maxLines: input is ResolvedImage ? null : 1,
+                    overflow: input is ResolvedImage ? null : TextOverflow.ellipsis,
+                  ),
+                  if (input case UnresolvedInput(:final reason))
+                    Text(
+                      switch (reason) {
+                        UnresolvedReason.noFinishedTake => l.inspectorInputNoImage,
+                        UnresolvedReason.video => l.inspectorInputVideo,
+                        UnresolvedReason.sourceMissing => l.inspectorInputDeleted,
+                        UnresolvedReason.slotNotUsed => l.inspectorInputUnused,
+                      },
+                      style: typo.meta.copyWith(
+                        color: reason == UnresolvedReason.slotNotUsed ? colors.fg5 : colors.danger,
+                      ),
+                    ),
+                ],
               ),
             ),
             Tooltip(
