@@ -8,8 +8,7 @@
 //   - revert：配置节点已不在 ⇒ gone；旧固定的那张已删 ⇒ 照样写回、done（判据自然回落最新）。
 //   - apply ：配置节点或新固定的那张已不在 ⇒ gone。
 //
-// 不碰任何边：下游 data 边跟着当前 take 挪归 W5 tc-take-edge-follow，挪边信息记在 W4 抽出的 PinToken 里，
-// 命令本身不带边（也不预留字段）。
+// 不碰任何边：下游数据边在生成时才解析成当前 take（ADR-0016），连线从不改写。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/constants/take_keys.dart';
 import '../../../../l10n/generated/app_localizations.dart';
