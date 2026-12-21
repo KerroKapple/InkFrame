@@ -19,6 +19,7 @@ import 'package:inkframe/core/di/secure_storage.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/models/app_preferences.dart';
 import 'package:inkframe/core/paths/app_paths.dart';
+import 'package:inkframe/features/generation/providers/resume_remote_jobs.dart';
 import 'package:inkframe/features/startup/widgets/startup_error_view.dart';
 import 'package:inkframe/features/studio/models/project_with_canvases.dart';
 import 'package:inkframe/features/studio/providers/restore_last_session.dart';
@@ -52,6 +53,7 @@ Future<void> _pumpApp(
   required AppPreferences prefs,
   required void Function() onRestore,
   required Override dbReady,
+  void Function()? onResume,
   List<Override> extra = const <Override>[],
 }) async {
   await tester.binding.setSurfaceSize(const Size(1440, 900));
@@ -66,6 +68,9 @@ Future<void> _pumpApp(
       orphanReapStartupProvider.overrideWith((_) async {}),
       // 密封 XM-1b 视频元数据回填：它直接向 pool 要连接，fake pool 会挂 15s 超时定时器。
       videoBackfillStartupProvider.overrideWith((_) async {}),
+      resumeRemoteJobsProvider.overrideWith((_) async {
+        onResume?.call();
+      }),
       dbReady,
       // 密封：boot 渲染唯一碰 DB 的链路，断在此处——避免真起内嵌 PG。
       workspaceProjectsProvider
@@ -88,13 +93,16 @@ Future<void> _pumpApp(
 void main() {
   testWidgets('首启：DB-ready + onboardingCompleted=false → 弹向导，该次跳过会话恢复',
       (tester) async {
+    var resumeCount = 0;
     var restoreTriggered = false;
     await _pumpApp(
       tester,
       prefs: const AppPreferences(),
       onRestore: () => restoreTriggered = true,
+      onResume: () => resumeCount++,
       dbReady: _dbReadyOk(),
     );
+    expect(resumeCount, 1);
 
     expect(find.text('Welcome to InkFrame'), findsOneWidget);
     expect(restoreTriggered, isFalse,
@@ -103,13 +111,16 @@ void main() {
 
   testWidgets('二启：DB-ready + onboardingCompleted=true → 不弹向导，会话恢复照常触发',
       (tester) async {
+    var resumeCount = 0;
     var restoreTriggered = false;
     await _pumpApp(
       tester,
       prefs: const AppPreferences(onboardingCompleted: true),
       onRestore: () => restoreTriggered = true,
+      onResume: () => resumeCount++,
       dbReady: _dbReadyOk(),
     );
+    expect(resumeCount, 1);
 
     expect(find.text('Welcome to InkFrame'), findsNothing);
     expect(restoreTriggered, isTrue);
@@ -117,6 +128,7 @@ void main() {
 
   testWidgets('PG 失败：即使首启也不弹向导、不恢复——StartupErrorView 全屏接管',
       (tester) async {
+    var resumeCount = 0;
     var restoreTriggered = false;
     // StartupErrorView 渲染读 appPaths.logs.path（纯字符串，无 IO）。
     final Directory tmp = Directory.systemTemp.createTempSync('ink_gate_err_');
@@ -125,12 +137,14 @@ void main() {
       tester,
       prefs: const AppPreferences(),
       onRestore: () => restoreTriggered = true,
+      onResume: () => resumeCount++,
       dbReady: _dbReadyFail(),
       extra: <Override>[
         appPathsProvider.overrideWithValue(DefaultAppPaths.forRoot(tmp)),
       ],
     );
 
+    expect(resumeCount, 0);
     expect(find.byType(StartupErrorView), findsOneWidget);
     expect(find.text('Welcome to InkFrame'), findsNothing,
         reason: 'PG 失败时不得弹首启向导（向导会悬浮在错误页之上）');

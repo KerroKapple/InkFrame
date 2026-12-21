@@ -5,12 +5,15 @@
 //   2. 未来可以切 native downloader / 分片下载，不需要改 JobQueueService。
 //
 // 故意不继承 InkError —— 本层只关心 HTTP 失败细节；向上由
-// JobQueueService 翻译成 ProviderError / LocalIOError。
+// JobQueueService 翻译成 DownloadError / LocalIOError。
 
 import 'dart:io';
 
+/// 下载未完成时的临时文件后缀。
+const kDownloadPartialSuffix = '.download.partial';
+
 abstract class VideoDownloadService {
-  /// 把 [url] 下载到 [destination]。成功返回写好字节的文件。
+  /// 把 [url] 下载到 [destination]。校验成功后才替换原文件。
   /// HTTP 非 2xx / DioException → 抛 [VideoDownloadError]。
   Future<File> download({required String url, required File destination});
 }

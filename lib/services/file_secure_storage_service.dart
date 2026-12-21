@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../core/errors/ink_error.dart';
 import '../core/interfaces/secure_storage_service.dart';
 import '../core/paths/app_paths.dart';
 
@@ -37,7 +38,7 @@ class FileSecureStorageService implements SecureStorageService {
     }
     final decoded = jsonDecode(raw);
     if (decoded is! Map) {
-      throw StateError('secrets.dev.json not a JSON object');
+      throw const FormatException('secrets.dev.json not a JSON object');
     }
     return decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
   }
@@ -59,8 +60,14 @@ class FileSecureStorageService implements SecureStorageService {
 
   @override
   Future<String?> retrieve(String key) async {
-    final data = await _read();
-    return data[key];
+    try {
+      return (await _read())[key];
+    } on FileSystemException catch (e) {
+      throw LocalIOError(cause: e, extra: const {'op': 'retrieve'});
+    } on FormatException {
+      // 解析异常可能包含密钥原文。
+      throw const LocalIOError(extra: {'op': 'retrieve', 'reason': 'invalid_json'});
+    }
   }
 
   @override

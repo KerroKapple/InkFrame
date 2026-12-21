@@ -125,7 +125,11 @@ class _FakeJobRepo implements JobRepository {
   @override
   Future<int> purgePerCanvasCap({required int cap}) async => 0;
   @override
+  Future<List<ResumableJob>> listResumable() async => const [];
+
+  @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
@@ -163,6 +167,8 @@ class _FakeQueue implements JobQueueService {
   GenerationTask? lastTask;
   @override
   Future<void> init() async {}
+  @override
+  List<ResumedJob> resume() => const [];
   @override
   Future<JobHandle> submit(GenerationTask task) async {
     lastTask = task;

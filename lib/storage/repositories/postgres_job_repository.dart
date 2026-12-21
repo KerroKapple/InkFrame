@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:postgres/postgres.dart';
 
 import '../../core/constants/job_statuses.dart';
+import '../../core/db/columns.dart';
+import '../../core/db/row_reader.dart';
 import '../../core/interfaces/job_repository.dart';
 import '../base_repository.dart';
 
@@ -12,6 +14,40 @@ class PostgresJobRepository with BaseRepository implements JobRepository {
 
   @override
   final Session session;
+
+  @override
+  Future<List<ResumableJob>> listResumable() {
+    return guard('listResumable', 'jobs', () async {
+      final rows = await session.execute(
+        'SELECT j.id, j.provider_id, j.remote_task_id, c.project_id, j.canvas_id, '
+        'j.source_node_id, j.result_node_id, j.batch_size, j.job_type, '
+        "j.parameters->>'seed' AS seed "
+        'FROM jobs j '
+        'JOIN canvases c ON c.id = j.canvas_id AND c.deleted_at IS NULL '
+        'JOIN projects p ON p.id = c.project_id AND p.deleted_at IS NULL '
+        'JOIN nodes n ON n.id = j.result_node_id AND n.deleted_at IS NULL '
+        "WHERE j.status IN ('${JobStatuses.submitted}', '${JobStatuses.polling}') "
+        'AND j.remote_task_id IS NOT NULL '
+        "AND j.remote_task_id NOT LIKE 'local://%' "
+        'ORDER BY j.created_at, j.id',
+      );
+      return rows.map((row) {
+        final r = row.toColumnMap();
+        return ResumableJob(
+          jobId: r.reqId(JobCol.id),
+          providerId: r.reqString(JobCol.providerId),
+          remoteTaskId: r.reqString(JobCol.remoteTaskId),
+          projectId: r.reqId(CanvasCol.projectId),
+          canvasId: r.reqId(JobCol.canvasId),
+          sourceNodeId: r.reqId(JobCol.sourceNodeId),
+          resultNodeId: r.reqId(JobCol.resultNodeId),
+          batchSize: r.reqInt(JobCol.batchSize),
+          isVideo: r.reqString(JobCol.jobType) == 'video',
+          seed: int.tryParse(r.optString('seed') ?? ''),
+        );
+      }).toList();
+    });
+  }
 
   @override
   Future<String> create({
@@ -115,13 +151,18 @@ class PostgresJobRepository with BaseRepository implements JobRepository {
 
   @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
   }) {
     return guard('bulkTransition', 'jobs', () async {
       final extraSet = <String>[];
-      final params = <String, Object?>{'from': fromStatuses, 'to': toStatus};
+      final params = <String, Object?>{
+        'from': fromStatuses,
+        'to': toStatus,
+        'keep': excludeJobIds,
+      };
       extra.forEach((k, v) {
         final p = 'p_$k';
         extraSet.add(', $k = @$p');
@@ -130,7 +171,7 @@ class PostgresJobRepository with BaseRepository implements JobRepository {
       final r = await session.execute(
         Sql.named(
           'UPDATE jobs SET status = @to${extraSet.join()} '
-          'WHERE status = ANY(@from)',
+          'WHERE status = ANY(@from) AND NOT (id = ANY(@keep))',
         ),
         parameters: params,
       );

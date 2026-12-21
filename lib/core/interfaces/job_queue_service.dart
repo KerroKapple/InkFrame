@@ -4,12 +4,13 @@
 /// - 全局并发上限（来自性能档位 maxConcurrentJobs）
 /// - per-provider 并发上限（来自 ProviderCapabilities.maxConcurrentJobs）
 /// - 同步 / 异步 Provider 上层无差别消费（按 ADR-0004）
-///
-/// 本接口不持久化 jobs 表（b2 子步实现）；不写盘（b3 子步实现）。
 library;
 
 import '../models/generation_task.dart';
 import '../models/job_status.dart';
+import 'job_repository.dart';
+
+typedef ResumedJob = (ResumableJob, JobHandle);
 
 /// 提交后的任务句柄——拿到即可订阅状态流或等待终态。
 abstract class JobHandle {
@@ -27,12 +28,11 @@ abstract class JobHandle {
 }
 
 abstract class JobQueueService {
-  /// 启动初始化：扫描 jobs 表把卡在 pending/submitted/polling 的任务标
-  /// cancelledOnExit（pending 行也回收——上次会话建行后未跑完即退出）。
-  ///
-  /// 必须在 app 启动早期调用（在用户能 submit 新任务之前）。
-  /// 未注入 JobRepository 的实现允许 no-op。
+  /// 提交前回收孤儿，保留可续轮的远端任务。
   Future<void> init();
+
+  /// 将启动时保留的任务入队并交给跟踪器。每个队列只交接一次。
+  List<ResumedJob> resume();
 
   /// 提交生成任务，立即返回 JobHandle。
   ///

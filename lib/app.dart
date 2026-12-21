@@ -27,6 +27,7 @@ import 'core/di/preferences.dart';
 import 'core/di/theme.dart';
 import 'core/di/video_backfill.dart';
 import 'features/command_palette/widgets/command_palette_shortcuts.dart';
+import 'features/generation/providers/resume_remote_jobs.dart';
 import 'features/notifications/widgets/toast_layer.dart';
 import 'features/shell/widgets/ink_shell.dart';
 import 'features/startup/widgets/startup_error_view.dart';
@@ -105,6 +106,8 @@ class _StartupGate extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final dbReady = ref.watch(pgMigratedPoolProvider);
+    // 启动和还原都经过这里，续轮不阻塞首屏。
+    if (dbReady is AsyncData) ref.watch(resumeRemoteJobsProvider);
     return switch (dbReady) {
       AsyncError(:final error) => StartupErrorView(error: error),
       _ => const _UnlockedShell(),

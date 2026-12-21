@@ -19,7 +19,7 @@
 // 生命周期不变量（CachingProviderRegistry 保证）：
 // - 每个 providerId 的实例 / Dio / RateLimiter 全 app 生命周期只建一次
 // - RateLimiter 随 ProviderContainer 销毁统一 dispose（ref.onDispose）
-// - 本 provider 不可 invalidate：JobQueue 连锁重建会把运行中任务打成 cancelled
+// - 本 provider 不可 invalidate：队列重建会中断轮询并取消无法续轮的任务
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

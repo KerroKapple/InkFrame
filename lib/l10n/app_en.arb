@@ -21,6 +21,7 @@
   "errorModelRefusal": "Claude declined this request. Rephrase it and try again.",
   "errorOutputTruncated": "Claude's reply hit the output limit and was cut off. Try again with a shorter task.",
   "errorDownloadFailed": "The generated file couldn't be downloaded. Check your connection and retry.",
+  "errorRemoteResultPending": "We could not fetch the result this time. We will try again the next time the app starts.",
   "errorLocalIO": "Local disk I/O error. Check space and permissions.",
   "errorCancelled": "Cancelled.",
   "errorCancelledOnExit": "Cancelled because the application is exiting.",

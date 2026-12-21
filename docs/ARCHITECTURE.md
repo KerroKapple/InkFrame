@@ -147,8 +147,8 @@ class GenerationService {
 // keepAlive Provider 必须注册 onDispose（真实例：core/di/job_queue.dart）
 final jobQueueServiceProvider = FutureProvider<JobQueueService>((ref) async {
   final service = InMemoryJobQueueService(/* 注入 registry / repo / resolver ... */);
-  await service.init();
   ref.onDispose(service.dispose); // ← 必须
+  await service.init();
   return service;
 });
 
@@ -305,7 +305,10 @@ enum InkErrorCode {
   providerBusy('provider_busy'),
   providerInvalidResponse('provider_invalid_response'),
   pollTimeout('poll_timeout'),
+  modelRefusal('model_refusal'),
+  outputTruncated('output_truncated'),
   downloadFailed('download_failed'),
+  remoteResultPending('remote_result_pending'),
   localIOError('local_io_error'),
   cancelledByUser('cancelled_by_user'),
   cancelledOnExit('cancelled_on_exit'),
@@ -349,6 +352,12 @@ final class DownloadError extends InkError {
       : super(code: InkErrorCode.downloadFailed);
 }
 
+// 本次取回失败，下次启动续轮
+final class RemoteResultPendingError extends InkError {
+  const RemoteResultPendingError({required InkError cause})
+      : super(code: InkErrorCode.remoteResultPending, cause: cause);
+}
+
 // 本地 IO（磁盘满 / 权限拒绝 / 路径不存在）
 final class LocalIOError extends InkError {
   const LocalIOError({super.extra, super.cause, super.stackTrace})
@@ -372,7 +381,7 @@ final class UnknownError extends InkError {
 做"每 code 有 key 且 key 在 ARB 内"闸门）/ `_retryable` 表按 code 静态查表（`lib/core/errors/ink_error.dart`），
 子类不重写、不通过构造参数注入——新增 code 改两张表即可，子类层级保持稳定。
 
-**完整 15 个错误码**（PRD §10.6 的 14 个 + `provider_invalid_response`——远端报终态成功却无产物 URL，确定性失败不可重试，避免轮询风暴）：
+**错误码与界面文案**
 
 | code (`wire`) | 子类 | retryable | messageKey (ARB) |
 |---------------|------|-----------|------------------|
@@ -387,6 +396,9 @@ final class UnknownError extends InkError {
 | `network_timeout` | NetworkError | true | `errorNetworkTimeout` |
 | `network_offline` | NetworkError | true | `errorNetworkOffline` |
 | `download_failed` | DownloadError | true | `errorDownloadFailed` |
+| `remote_result_pending` | RemoteResultPendingError | false | `errorRemoteResultPending` |
+| `model_refusal` | RefusalError | false | `errorModelRefusal` |
+| `output_truncated` | ProviderError | false | `errorOutputTruncated` |
 | `local_io_error` | LocalIOError | false | `errorLocalIO` |
 | `cancelled_by_user` | CancelledError | false | `errorCancelled` |
 | `cancelled_on_exit` | CancelledError | false | `errorCancelledOnExit` |
@@ -476,20 +488,26 @@ pending ──► submitted ──► polling ──► success
                  │              │   ╲► error
                  │              │    ╲► timeout
                  ▼              ▼     ╲
-              cancelled  ◄──────────── (任何阶段，含 app 退出)
+              cancelled  ◄──────────── (用户取消或无法续轮)
 ```
 
 `jobs.status` 的 CHECK 取值恰好是 7 个：`pending / submitted / polling / success / error / cancelled / timeout`。**末态只有一个 `cancelled`**；取消原因由 `jobs.error_code` 区分：
 
 - `cancelled_by_user`：用户主动调用 `cancel(jobId)`（`InMemoryJobQueueService.cancel`，写入见 `JobStatePersister.persistCancel`）。
-- `cancelled_on_exit`：app 启动时对上次未结束的 `pending / submitted / polling` 行做扫尾（`JobStatePersister.init()`，一条 bulkTransition）。启动期同时做两件收尾：孤儿 batch slot 收敛 `finalizeAllPending`（见下方「批量 slot 收敛」）与 jobs 表 housekeeping purge（`purgeExpired` 30 天保留 + `purgePerCanvasCap` 单画布 500 条，失败不阻断启动）。
+- `cancelled_on_exit` 只写入无法续轮的遗留任务。`JobStatePersister.init()` 批量回收这些行和遗留槽位，再清理空结果节点。清理终态任务仍按 30 天保留期和单画布 500 条上限执行。
+
+**启动续轮**（[ADR-0017](adr/0017-resume-remote-jobs-on-restart.md)）
+
+数据库就绪后，`resumeRemoteJobsProvider` 随队列实例启动，还原数据库重建队列后同样生效。每个实例只恢复一次。可续轮任务须处于 `submitted` 或 `polling`，有非 `local://` 的远端 ID，项目、画布、结果节点均在世，服务商仍已注册且实现 `Pollable`。退出只暂停这类任务，内存句柄以 `cancelled_on_exit` 结束，保留任务行、槽位和结果节点。续轮照常占并发槽，跳过提交，重新计时。新任务和续轮任务共用 `GenerationJobTracker` 更新任务卡片并触发通知。
+
+远端任务取回时，密钥缺失或无效、本地读写失败、网络故障、服务商繁忙或 5xx、轮询超时和下载重试耗尽都会结束本次句柄。卡片显示失败，`remote_result_pending` 提示下次启动再试。任务行保持在途，不写错误列和完成时间，不占清理限额。服务商明确返回任务失败或已过期、内容违规、参数错误仍按终态处理。失败和用户取消都保留已有图片、视频或成功槽位的结果节点。
 
 **出队策略：** FIFO，同 provider 按 `created_at` 升序；跨 provider 抢占全局槽位也按 FIFO，被 per-provider 上限卡住的 pending 会让位给后面 provider 槽位有空的任务（`_pickNextSchedulable`）。
 
 **Cancel 性能 invariant：**
 
 - `cancel(jobId)` 对 pending 队列**摊还 O(1)**（与 pending 长度无关），对 running 任务为 O(1) + provider cancel 网络往返。
-- 数据结构：`Queue<_PendingJob> _pending` 维持 FIFO，`Map<String, _PendingJob> _pendingIndex` 提供 jobId → 队列条目的 O(1) 索引；cancel 走"软删除"——`_pendingIndex.remove + _PendingJob.cancelled = true`，**不重建 Queue**；dispatch loop 在队头顺手丢弃 cancelled 条目（`_schedule`）。源码顶部「数据结构」注释是契约说明。
+- 数据结构：`Queue<PendingJob> _pending` 维持 FIFO，`Map<String, PendingJob> _pendingIndex` 提供 jobId → 队列条目的 O(1) 索引；cancel 走"软删除"——`_pendingIndex.remove + PendingJob.cancelled = true`，**不重建 Queue**；dispatch loop 在队头顺手丢弃 cancelled 条目（`_schedule`）。源码顶部「数据结构」注释是契约说明。
 - 回归基线：N=10000 pending 全量 cancel < 500 ms（`test/services/job_queue_service_test.dart` 中的 perf 用例）。
 - 实现引用：commit `41afffb` (`fix(jobqueue): O(1) cancel via pendingIndex + soft-delete`)，并入 PR #86。修改这块数据结构前先看测试与本节 invariant。
 
@@ -497,16 +515,12 @@ pending ──► submitted ──► polling ──► success
 
 批量任务在 `jobs` 状态机之下再挂一层 **slot 子状态机**（`batch_results` 表，表侧注记见
 DATABASE.md「batch_results 生命周期」，本节为语义正本）：提交事务预建 N 个 `generating`
-slot 占位行 → JobQueue 下载阶段逐 slot 落终态（成功 → `success` + `output_url`；失败 →
-`error` + `error_code`；取消 → `cancelled`），入口 `JobMediaPersister.convergeSlots` →
-`BatchResultRepository.finalizePendingByJob`。三条 invariant：
+slot 占位行。队列逐张保存产物，成功后写 `success` 和 `output_url`。
 
-1. **slot 只从 `generating` 单向收敛**——终态 slot（success/error/cancelled）绝不被改写，
-   条件批量 UPDATE 只圈 `status = 'generating'` 行。
-2. **cancel / error 保留已 success 的 slot**（部分成功拍板语义）：≥1 张成功即整体 job
-   `success`，首张成功图作结果节点主图 `image_url`；用户中途取消只翻未完成 slot。
+1. 批量写盘和下载均跳过文件仍在的成功槽位。缺文件时可以补取，失败也保留原成功记录。首张成功图作主图，包含前一次已保存的图片。
+2. 远端任务遇到暂时故障时，即使部分成功也保留其余 `generating` 槽位。任务失败、用户取消或服务商返回张数不足时，`finalizePendingByJob` 只收敛仍在生成的槽位。
 3. **收敛链绝不抛出**——收敛失败仅记 WARN（抛出会跳过 emit、handle 永挂）；启动期
-   `JobStatePersister.init()` 的 `finalizeAllPending`（孤儿 slot → cancelled_on_exit）兜底。
+   `JobStatePersister.init()` 的 `finalizeAllPending`（跳过续轮任务，其余孤儿 slot → cancelled_on_exit）兜底。
 
 ### 5.2 ProviderRateLimiter — Token Bucket
 
@@ -547,9 +561,9 @@ InMemoryJobQueueService({
 ```
 
 **可重试白名单：** `network_timeout / network_offline / provider_5xx / provider_busy / download_failed`（事实源：`ink_error.dart` 的 `_retryable` 表，消费侧读 `InkError.retryable`）。
-**不可重试：** `invalid_key / insufficient_balance / content_policy / invalid_parameter / provider_invalid_response / poll_timeout / local_io_error / cancelled_by_user / cancelled_on_exit / unknown`。
+**不可重试：** `invalid_key / insufficient_balance / content_policy / invalid_parameter / provider_invalid_response / poll_timeout / model_refusal / output_truncated / remote_result_pending / local_io_error / cancelled_by_user / cancelled_on_exit / unknown`。
 
-> **Planned**：自动重试调度（次数上限 + 指数退避）尚未实现（remoteUrls 下载的重试 / 续传亦未实现）；当前可重试错误进 `error` 终态后由 UI "重试"人工触发。
+轮询抛出的可重试错误在本次截止时间内退避重试。下载遇到可重试错误时，同样退避后重新轮询取新链接，最多下载三轮。用户取消或退出可唤醒等待。续轮只查询原任务。
 
 ---
 

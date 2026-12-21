@@ -1,13 +1,10 @@
-// JobRepository 契约：jobs 表——生成任务真相源（PRD §4.5.1）。
-//
-// 【刻意没有读路径】曾有 findById / listByStatus / listByCanvas 三条，在 lib/ 下
-// 零消费点、只被测试养着（listByStatus 的位置早被 bulkTransition 的单条 UPDATE
-// 顶掉——启动孤儿回收不再先读一遍再逐行改）。已退役。
-// 真要复活（任务面板 / 诊断页）得在同一个 PR 里接上调用点，并当场定夺「是
-// JOIN canvases … AND c.deleted_at IS NULL，还是沿用队列恢复看全库的语义」
-// ——jobs 表自己没有 deleted_at 列，这个取舍绕不开。
-// 守这条的是 test/quality/job_repository_reachability_test.dart。
+// 旧的 findById / listByStatus / listByCanvas 没有生产调用方，已退役。
+// 只为启动续轮读取在世任务；全库孤儿回收仍走批量更新。
+// 调用点由 test/quality/job_repository_reachability_test.dart 守护。
 abstract class JobRepository {
+  /// 续轮候选，调用方还需确认 Provider 可轮询。
+  Future<List<ResumableJob>> listResumable();
+
   Future<String> create({
     required String canvasId,
     required String sourceNodeId,
@@ -31,9 +28,9 @@ abstract class JobRepository {
     Map<String, Object?> extra = const <String, Object?>{},
   });
 
-  /// 批量状态跃迁：所有 status ∈ [fromStatuses] 的行一次性置 [toStatus]（+ extra 列），
-  /// 返回受影响行数。无 per-row 并发仲裁——用于启动期无并发的孤儿回收（单条 UPDATE，消除 N+1）。
+  /// 启动回收按状态批量更新，跳过 [excludeJobIds] 中的续轮任务。
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
@@ -47,4 +44,30 @@ abstract class JobRepository {
   Future<int> purgePerCanvasCap({required int cap});
 
   Future<int> hardDelete(String id);
+}
+
+final class ResumableJob {
+  const ResumableJob({
+    required this.jobId,
+    required this.providerId,
+    required this.remoteTaskId,
+    required this.projectId,
+    required this.canvasId,
+    required this.sourceNodeId,
+    required this.resultNodeId,
+    required this.batchSize,
+    required this.isVideo,
+    this.seed,
+  });
+
+  final String jobId;
+  final String providerId;
+  final String remoteTaskId;
+  final String projectId;
+  final String canvasId;
+  final String sourceNodeId;
+  final String resultNodeId;
+  final int batchSize;
+  final bool isVideo;
+  final int? seed;
 }

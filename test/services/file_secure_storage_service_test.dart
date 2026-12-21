@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/paths/app_paths.dart';
 import 'package:inkframe/services/file_secure_storage_service.dart';
 
@@ -26,6 +27,12 @@ void main() {
 
   test('retrieve 未知 key 返回 null', () async {
     expect(await storage.retrieve('nope'), isNull);
+  });
+
+  test('密钥文件损坏时读取抛 LocalIOError', () async {
+    await storage.store('k', 'v');
+    await File('${tmp.path}/config/secrets.dev.json').writeAsString('{');
+    await expectLater(storage.retrieve('k'), throwsA(isA<LocalIOError>()));
   });
 
   test('exists 反映存储状态', () async {

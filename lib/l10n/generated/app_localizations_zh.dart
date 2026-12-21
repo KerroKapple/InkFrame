@@ -57,6 +57,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorDownloadFailed => '生成结果下载失败，请检查网络后重试。';
 
   @override
+  String get errorRemoteResultPending => '这次没能取回生成结果。下次启动应用时会再试一次。';
+
+  @override
   String get errorLocalIO => '本地磁盘 I/O 错误，请检查空间与权限。';
 
   @override

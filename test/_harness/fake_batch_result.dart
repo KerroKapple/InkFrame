@@ -72,6 +72,7 @@ class FakeBatchResultRepo implements BatchResultRepository {
   Future<int> update(String id, Map<String, Object?> patch) async {
     final r = rows[id];
     if (r == null) return 0;
+    if (r['status'] == 'success' && patch['status'] == 'error') return 0;
     rows[id] = <String, Object?>{...r, ...patch};
     return 1;
   }
@@ -100,13 +101,14 @@ class FakeBatchResultRepo implements BatchResultRepository {
 
   @override
   Future<int> finalizeAllPending({
+    List<String> excludeJobIds = const [],
     required String toStatus,
     String? errorCode,
   }) async {
     var n = 0;
     for (final id in rows.keys.toList()) {
       final r = rows[id]!;
-      if (r['status'] == 'generating') {
+      if (r['status'] == 'generating' && !excludeJobIds.contains(r['job_id'])) {
         rows[id] = <String, Object?>{
           ...r,
           'status': toStatus,

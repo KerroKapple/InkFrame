@@ -73,6 +73,7 @@ void main() {
 
   group('identifyOrphans', () {
     test('恰好命中「未引用 AND >7d」的文件', () {
+      seed('videos', 'x.download.partial', age: const Duration(days: 10));
       seed('images', 'keep.png', age: const Duration(days: 20)); // 已引用
       seed('images', 'orphan.png', age: const Duration(days: 8)); // 孤儿
       seed('images', 'fresh.png', age: const Duration(days: 1)); // 新文件

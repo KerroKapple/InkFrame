@@ -21,6 +21,7 @@ import '../core/interfaces/batch_result_repository.dart';
 import '../core/interfaces/media_import_service.dart' show kImportsSubdir;
 import '../core/interfaces/node_repository.dart';
 import '../core/interfaces/orphan_file_reaper.dart';
+import '../core/interfaces/video_download_service.dart' show kDownloadPartialSuffix;
 import '../core/logging/logger_service.dart';
 import '../core/paths/app_paths.dart';
 
@@ -140,6 +141,7 @@ class DiskOrphanFileReaper implements OrphanFileReaper {
           final mediaDir = Directory(p.join(canvasDir.path, subdir));
           if (!mediaDir.existsSync()) continue;
           for (final entity in _filesIn(mediaDir)) {
+            if (entity.path.endsWith(kDownloadPartialSuffix)) continue;
             final rel = '$subdir/${p.basename(entity.path)}';
             if (referenceSet.contains(rel)) continue; // 被引用：留。
             final FileStat stat;

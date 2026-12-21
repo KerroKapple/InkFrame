@@ -45,6 +45,7 @@ Map<String, dynamic> _fullData() => <String, dynamic>{
       'jobs': [
         {'id': 'j1', 'canvas_id': 'c1', 'source_node_id': 'n1',
          'result_node_id': 'n2', 'provider_id': 'prov', 'job_type': 'image',
+         'remote_task_id': 'foreign-paid-task',
          'status': 'polling', 'full_prompt': 'f', 'user_prompt': 'u',
          'created_at': '2026-01-03T00:00:00.000Z'},
       ],

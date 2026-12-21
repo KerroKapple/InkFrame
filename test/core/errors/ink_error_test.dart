@@ -1,10 +1,26 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
 
+InkError _errorFor(InkErrorCode code) => switch (code) {
+      InkErrorCode.downloadFailed => const DownloadError(),
+      InkErrorCode.remoteResultPending =>
+        const RemoteResultPendingError(cause: DownloadError()),
+      InkErrorCode.localIOError => const LocalIOError(),
+      InkErrorCode.unresolvedInput => const UnresolvedInputError(),
+      InkErrorCode.cancelledByUser => const CancelledError.byUser(),
+      InkErrorCode.cancelledOnExit => const CancelledError.onExit(),
+      InkErrorCode.modelRefusal => const RefusalError(),
+      InkErrorCode.unknown => const UnknownError(cause: 'boom'),
+      InkErrorCode.networkTimeout || InkErrorCode.networkOffline =>
+        NetworkError(code: code),
+      _ => ProviderError(code: code),
+    };
+
 void main() {
   group('InkErrorCode wire values', () {
-    test('18 codes have stable wire values', () {
-      expect(InkErrorCode.values.length, 18);
+    test('19 error codes match wire format', () {
+      expect(InkErrorCode.values.length, 19);
+      expect(InkErrorCode.remoteResultPending.wire, 'remote_result_pending');
       expect(InkErrorCode.unresolvedInput.wire, 'unresolved_input');
       expect(InkErrorCode.modelRefusal.wire, 'model_refusal');
       expect(InkErrorCode.outputTruncated.wire, 'output_truncated');
@@ -52,24 +68,7 @@ void main() {
 
     test('only the 5 whitelisted codes are retryable', () {
       for (final c in InkErrorCode.values) {
-        final err = c == InkErrorCode.downloadFailed
-            ? const DownloadError()
-            : c == InkErrorCode.localIOError
-                ? const LocalIOError()
-                : c == InkErrorCode.cancelledByUser
-                    ? const CancelledError.byUser()
-                    : c == InkErrorCode.cancelledOnExit
-                        ? const CancelledError.onExit()
-                        : c == InkErrorCode.modelRefusal
-                            ? const RefusalError()
-                            : c == InkErrorCode.unresolvedInput
-                            ? const UnresolvedInputError()
-                            : c == InkErrorCode.unknown
-                            ? const UnknownError(cause: 'boom')
-                            : c == InkErrorCode.networkTimeout ||
-                                    c == InkErrorCode.networkOffline
-                                ? NetworkError(code: c)
-                                : ProviderError(code: c);
+        final err = _errorFor(c);
         expect(err.retryable, retryableCodes.contains(c), reason: 'code=$c');
       }
     });
@@ -78,24 +77,7 @@ void main() {
   group('messageKey resolution', () {
     test('every code resolves to an ARB key', () {
       for (final c in InkErrorCode.values) {
-        final err = c == InkErrorCode.downloadFailed
-            ? const DownloadError()
-            : c == InkErrorCode.localIOError
-                ? const LocalIOError()
-                : c == InkErrorCode.cancelledByUser
-                    ? const CancelledError.byUser()
-                    : c == InkErrorCode.cancelledOnExit
-                        ? const CancelledError.onExit()
-                        : c == InkErrorCode.modelRefusal
-                            ? const RefusalError()
-                            : c == InkErrorCode.unresolvedInput
-                            ? const UnresolvedInputError()
-                            : c == InkErrorCode.unknown
-                            ? const UnknownError(cause: 'x')
-                            : c == InkErrorCode.networkTimeout ||
-                                    c == InkErrorCode.networkOffline
-                                ? NetworkError(code: c)
-                                : ProviderError(code: c);
+        final err = _errorFor(c);
         expect(err.messageKey, isNotEmpty);
         expect(err.messageKey.startsWith('error'), isTrue);
       }

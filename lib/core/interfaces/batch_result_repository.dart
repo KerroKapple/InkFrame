@@ -19,6 +19,7 @@ abstract class BatchResultRepository {
   /// 行内附 join 派生列 canvas_id / project_id，created_at DESC。
   Future<List<Map<String, Object?>>> listSuccessByProject(String projectId);
 
+  /// 迟到的错误不能覆盖已成功的槽位，跳过时返回 0。
   Future<int> update(String id, Map<String, Object?> patch);
 
   /// 单 job 收敛：该 job 下仍 generating 态的 slot 一次性置 [toStatus]
@@ -30,9 +31,10 @@ abstract class BatchResultRepository {
     String? errorCode,
   });
 
-  /// 启动孤儿回收：全表仍 generating 态的 slot 置 [toStatus]（启动期无并发）。
+  /// 启动孤儿回收：排除续轮任务，其余 generating 槽位 置 [toStatus]（启动期无并发）。
   /// 返回受影响行数。
   Future<int> finalizeAllPending({
+    List<String> excludeJobIds = const [],
     required String toStatus,
     String? errorCode,
   });

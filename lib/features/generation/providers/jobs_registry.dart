@@ -1,6 +1,6 @@
 // JobsRegistry：JobQueue 面板 / Inspector 共享的 UI 端 job 列表。
 //
-// 内存镜像，不持久化（持久化在 jobs 表）。生成 controller 在状态变化时
+// 内存镜像，不持久化（持久化在 jobs 表）。GenerationJobTracker 在状态变化时
 // upsert，本 notifier 暴露给 widget 层读。
 //
 // 列表顺序：按插入顺序追加（FIFO），保持与 JobQueueService 调度一致的视觉感。
@@ -8,10 +8,11 @@
 // 保留策略：本 provider keepAlive，应用全程存活。终态条目（succeeded/failed/
 // cancelled）超过 [kJobsRegistryMaxTerminal] 时按插入序剔除最旧终态；活跃（非终态）
 // 条目超过 [kJobsRegistryMaxActive] 时同样剔除最旧——这是对"卡死非终态 job"
-// （_track 异常/进程被杀，永不上报终态）的兜底，防止长会话无界增长。
+// （跟踪异常/进程被杀，永不上报终态）的兜底，防止长会话无界增长。
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/interfaces/job_queue_service.dart';
 import '../models/job_state.dart';
 
 /// 终态条目保留上限——超出后按插入序剔除最旧终态。
@@ -30,6 +31,17 @@ final jobsRegistryProvider =
 class JobsRegistry extends Notifier<List<JobState>> {
   @override
   List<JobState> build() => const <JobState>[];
+
+  JobQueueService? _queue;
+
+  /// 还原的备份可能没有旧队列里的任务。活跃卡片由新队列重新登记。
+  void attachQueue(JobQueueService queue) {
+    if (identical(_queue, queue)) return;
+    if (_queue != null) {
+      state = state.where((job) => job.isTerminal).toList();
+    }
+    _queue = queue;
+  }
 
   /// 写入或更新一个 jobId 的状态。新 job 追加到尾部。
   /// 值相等的重复 upsert 直接跳过，不触发通知。

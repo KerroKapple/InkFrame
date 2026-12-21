@@ -182,7 +182,11 @@ class _FakeJobRepo implements JobRepository {
   @override
   Future<int> purgePerCanvasCap({required int cap}) async => 0;
   @override
+  Future<List<ResumableJob>> listResumable() async => const [];
+
+  @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
@@ -230,6 +234,8 @@ class _FakeJobQueue implements JobQueueService {
 
   @override
   Future<void> init() async {}
+  @override
+  List<ResumedJob> resume() => const [];
   @override
   Future<JobHandle> submit(GenerationTask task) async {
     if (submitThrows) throw StateError('submit boom');
@@ -828,7 +834,7 @@ void main() {
       expect(jobs.creates.first['result_node_id'], nodes.creates.first['id']);
       expect(queue.lastTask?.prompt, 'a cat');
 
-      // 排空后台 _track future。
+      // 等待后台跟踪完成。
       await pumpEventQueue();
 
       final types = jobsRegistry.events.map((e) => e.runtimeType).toList();
@@ -918,8 +924,42 @@ void main() {
     },
   );
 
+  for (final urlKey in ['image_url', 'video_url']) {
+    for (final cancel in [false, true]) {
+      test('已有 $urlKey 时保留节点，取消=$cancel', () async {
+        final cfg = await seedConfigNode();
+        await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+        final done = Completer<JobStatus>();
+        queue.manualDone = done;
+        await buildCtrl().submitFromConfigNode(cfg);
+        final id = nodes.creates.first['id'] as String;
+        nodes.rows[id]!['type_config'] = {'image_url': '', urlKey: 'saved'};
+        done.complete(JobStatus.failure(
+          error: cancel
+              ? const CancelledError.byUser()
+              : const ProviderError(code: InkErrorCode.invalidParameter),
+        ));
+        await pumpEventQueue();
+        expect(nodes.softDeleted, isEmpty);
+        expect(jobsRegistry.events.last, cancel ? isA<JobCancelled>() : isA<JobFailed>());
+      });
+    }
+  }
+
+  test('退出暂停不删除结果节点，也不发布终态卡片', () async {
+    final cfg = await seedConfigNode();
+    await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+    queue.finalStatus = const JobStatus.failure(error: CancelledError.onExit());
+
+    await buildCtrl().submitFromConfigNode(cfg);
+    await pumpEventQueue();
+
+    expect(jobsRegistry.events.last.isActive, isTrue);
+    expect(nodes.softDeleted, isEmpty);
+  });
+
   test(
-    '取消（done = failure，error 为 CancelledError）→ 末态 JobCancelled + softDelete',
+    '用户取消（done = failure，error 为 CancelledError.byUser）→ 末态 JobCancelled + softDelete',
     () async {
       final cfg = await seedConfigNode();
       await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');

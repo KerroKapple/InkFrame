@@ -33,13 +33,12 @@ import '../../core/interfaces/style_lane_repository.dart';
 import '../../core/interfaces/unit_of_work.dart';
 import '../../core/logging/logger_service.dart';
 import '../../core/models/generation_task.dart';
-import '../../core/models/job_status.dart';
 import '../../core/models/provider_capabilities.dart';
 import '../../core/models/shot_language.dart';
 import '../../core/interfaces/provider_registry.dart';
 import '../canvas/models/character.dart';
 import '../canvas/util/result_placement.dart';
-import 'models/job_state.dart';
+import 'generation_job_tracker.dart';
 import 'providers/jobs_registry.dart';
 import 'services/gen_inputs_snapshot.dart';
 import 'services/generation_inputs.dart';
@@ -63,7 +62,7 @@ final generationControllerProvider = FutureProvider<GenerationController>((
   final batchResults = await ref.watch(batchResultRepositoryProvider.future);
   final uow = await ref.watch(unitOfWorkProvider.future);
   // jobsRegistryProvider 是 keepAlive：用 read 拿实例，controller 持有它，
-  // 后台 _track future 全程不再触碰 ref。
+  // 跟踪时不再触碰 ref。
   final jobsRegistry = ref.read(jobsRegistryProvider.notifier);
   return GenerationController(
     nodes: nodes,
@@ -144,11 +143,17 @@ class GenerationController {
   final UnitOfWork uow;
   final JobsRegistry jobsRegistry;
   final LoggerService? logger;
+  late final _tracker = GenerationJobTracker(
+    nodes: nodes,
+    batchResults: batchResults,
+    jobsRegistry: jobsRegistry,
+    logger: logger,
+  );
 
   static const String _logModule = 'generation.controller';
 
   /// 从 config 节点发起一次生成。fire-and-forget：提交成功即返回 jobId，
-  /// 后台 [_track] 推进 JobsRegistry 状态机；终态结果由 registry listener 反映。
+  /// 后台 [GenerationJobTracker] 推进 JobsRegistry 状态机；终态结果由 registry listener 反映。
   /// [seedOverride]（P4「以该种子重跑」）：这一次用指定的 seed，**不写回节点**——
   /// 用户在检查器里填的 seed 是他自己的设置，重跑某个 slot 不该把它永久改掉。
   Future<String> submitFromConfigNode(String configNodeId, {int? seedOverride}) async {
@@ -401,18 +406,8 @@ class GenerationController {
         'job submitted',
         extra: {'job_id': jobId, 'provider_id': providerId, 'mode': mode.name},
       );
-      jobsRegistry.upsert(
-        JobState.queued(
-          jobId: jobId,
-          providerId: providerId,
-          canvasId: canvasId,
-          projectId: projectId,
-          sourceNodeId: configNodeId,
-          resultNodeId: resultNodeId,
-        ),
-      );
       unawaited(
-        _track(
+        _tracker.track(
           handle,
           canvasId: canvasId,
           projectId: projectId,
@@ -458,141 +453,6 @@ class GenerationController {
         }
       }
       rethrow;
-    }
-  }
-
-  /// 后台跟踪一个已提交 job 的状态流 + 终态，推进 JobsRegistry。
-  ///
-  /// 不在 submitFromConfigNode 中 await——fire-and-forget。失败时清理孤儿 result；
-  /// 取消时批量 job 若已有 success slot 则保留结果节点（用户仍能看到成功产物）。
-  Future<void> _track(
-    JobHandle handle, {
-    required String canvasId,
-    // 与 canvasId 一同原样带下来（不在这里重查节点行）：registry 的消费方
-    // 要能分辨"这条产物属于哪个项目"，见 JobState 文件头。
-    required String? projectId,
-    required String resultNodeId,
-    required String providerId,
-    required String sourceNodeId,
-    required int batchSize,
-  }) async {
-    final sub = handle.status.listen((s) {
-      if (s is JobInProgress) {
-        jobsRegistry.upsert(
-          JobState.running(
-            jobId: handle.jobId,
-            providerId: providerId,
-            canvasId: canvasId,
-            projectId: projectId,
-            sourceNodeId: sourceNodeId,
-            resultNodeId: resultNodeId,
-            progress: s.progress,
-          ),
-        );
-      }
-    });
-    try {
-      final status = await handle.done;
-      if (status is JobSuccess) {
-        final path = await _readArtifactPath(resultNodeId);
-        jobsRegistry.upsert(
-          JobState.succeeded(
-            jobId: handle.jobId,
-            providerId: providerId,
-            canvasId: canvasId,
-            projectId: projectId,
-            sourceNodeId: sourceNodeId,
-            resultNodeId: resultNodeId,
-            artifactPath: path,
-          ),
-        );
-      } else if (status is JobFailure) {
-        if (status.error is CancelledError) {
-          // 取消保留语义：批量下已有 success slot 的结果节点不软删。
-          final keep = batchSize > 1 && await _hasSuccessSlot(resultNodeId);
-          if (!keep) {
-            await nodes.softDelete(resultNodeId);
-          }
-          jobsRegistry.upsert(
-            JobState.cancelled(
-              jobId: handle.jobId,
-              providerId: providerId,
-              canvasId: canvasId,
-              projectId: projectId,
-              sourceNodeId: sourceNodeId,
-              resultNodeId: resultNodeId,
-            ),
-          );
-        } else {
-          await nodes.softDelete(resultNodeId);
-          logger?.error(
-            _logModule,
-            'job failed',
-            extra: {
-              'job_id': handle.jobId,
-              'provider_id': providerId,
-              'error_code': status.error.code.wire,
-            },
-            cause: status.error,
-          );
-          jobsRegistry.upsert(
-            JobState.failed(
-              jobId: handle.jobId,
-              providerId: providerId,
-              canvasId: canvasId,
-              projectId: projectId,
-              sourceNodeId: sourceNodeId,
-              resultNodeId: resultNodeId,
-              error: status.error,
-            ),
-          );
-        }
-      }
-    } catch (e, st) {
-      logger?.error(
-        _logModule,
-        'job tracking crashed',
-        extra: {'job_id': handle.jobId, 'provider_id': providerId},
-        cause: e,
-        stackTrace: st,
-      );
-      await nodes.softDelete(resultNodeId);
-      jobsRegistry.upsert(
-        JobState.failed(
-          jobId: handle.jobId,
-          providerId: providerId,
-          canvasId: canvasId,
-          projectId: projectId,
-          sourceNodeId: sourceNodeId,
-          resultNodeId: resultNodeId,
-          error: UnknownError(cause: e, stackTrace: st),
-        ),
-      );
-    } finally {
-      await sub.cancel();
-    }
-  }
-
-  /// 读 result 节点落盘后的相对路径（image_url / video_url）。
-  Future<String> _readArtifactPath(String resultNodeId) async {
-    final row = await nodes.findById(resultNodeId);
-    final tc = _readTypeConfig(row?['type_config']);
-    return (tc['image_url'] ?? tc['video_url'] ?? '').toString();
-  }
-
-  /// 取消收敛时判定 result 节点下是否已有 success slot。
-  /// 查询失败按「有」处理——宁保留节点，也不误删用户已见的成功产物。
-  Future<bool> _hasSuccessSlot(String resultNodeId) async {
-    try {
-      final slots = await batchResults.listByNode(resultNodeId);
-      return slots.any((r) => r[BatchResultCol.status] == SlotStatuses.success);
-    } on InkError catch (e) {
-      logger?.warn(
-        _logModule,
-        'batch slot lookup failed; keeping result node (swallowed)',
-        extra: {'result_node_id': resultNodeId, 'reason': e.toString()},
-      );
-      return true;
     }
   }
 
