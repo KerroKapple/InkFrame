@@ -134,6 +134,12 @@ abstract class AppLocalizations {
   /// **'The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.'**
   String get errorInvalidParameter;
 
+  /// No description provided for @errorUnresolvedInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate an image on the connected node or remove the connection.'**
+  String get errorUnresolvedInput;
+
   /// No description provided for @errorNetworkTimeout.
   ///
   /// In en, this message translates to:

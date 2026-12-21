@@ -66,7 +66,8 @@ class _FakeNodeRepo implements NodeRepository {
   @override
   Future<int> softDelete(String id) async { rows.remove(id); return 1; }
   @override
-  Future<List<Map<String, Object?>>> listByCanvas(String c) async => [];
+  Future<List<Map<String, Object?>>> listByCanvas(String c) async =>
+      rows.values.where((r) => r['canvas_id'] == c).toList();
   @override
   Future<List<Map<String, Object?>>> listOrphanResults(String c) async => [];
   @override
@@ -313,8 +314,6 @@ void main() {
         jobs: jobs,
         secure: secure,
         queue: queue,
-        // P3 起 video 分支按能力位决定运镜参数是否下发，会 registry.get 一次：
-        // 给个不声明 supportedCameras 的 fake（image 分支仍不碰 registry）。
         registry: CachingProviderRegistry({
           providerId: () => FakeProvider(capabilities: fakeVideoCapabilities(id: providerId)),
         }),
@@ -347,7 +346,7 @@ void main() {
 
     // 文本节点
     nodes.rows['txt1'] = {
-      'id': 'txt1', 'canvas_id': 'cvx', 'type': 'text', 'node_role': 'content',
+      'id': 'txt1', 'canvas_id': 'cvx', 'type': 'text', 'node_role': 'config',
       'label': 'with fog',
       'type_config': <String, Object?>{'text': 'with fog'},
     };

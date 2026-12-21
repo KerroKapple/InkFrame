@@ -31,6 +31,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.';
 
   @override
+  String get errorUnresolvedInput =>
+      'Generate an image on the connected node or remove the connection.';
+
+  @override
   String get errorNetworkTimeout => 'Network timed out. Please retry.';
 
   @override

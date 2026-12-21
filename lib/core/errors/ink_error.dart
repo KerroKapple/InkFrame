@@ -12,6 +12,7 @@ enum InkErrorCode {
   insufficientBalance('insufficient_balance'),
   contentPolicy('content_policy'),
   invalidParameter('invalid_parameter'),
+  unresolvedInput('unresolved_input'),
   networkTimeout('network_timeout'),
   networkOffline('network_offline'),
   providerServer('provider_5xx'),
@@ -46,6 +47,7 @@ const Map<InkErrorCode, String> kInkErrorMessageKeys = <InkErrorCode, String>{
   InkErrorCode.insufficientBalance: 'errorInsufficientBalance',
   InkErrorCode.contentPolicy: 'errorContentPolicy',
   InkErrorCode.invalidParameter: 'errorInvalidParameter',
+  InkErrorCode.unresolvedInput: 'errorUnresolvedInput',
   InkErrorCode.networkTimeout: 'errorNetworkTimeout',
   InkErrorCode.networkOffline: 'errorNetworkOffline',
   InkErrorCode.providerServer: 'errorProviderServer',
@@ -100,6 +102,12 @@ sealed class InkError implements Exception {
 
   @override
   String toString() => 'InkError(${code.wire}, retryable=$retryable)';
+}
+
+/// 连线没有可用的图像。
+final class UnresolvedInputError extends InkError {
+  const UnresolvedInputError({super.extra, super.cause})
+      : super(code: InkErrorCode.unresolvedInput);
 }
 
 /// 鉴权 / 配额 / 请求参数错误。

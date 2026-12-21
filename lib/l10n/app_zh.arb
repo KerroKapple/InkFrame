@@ -8,6 +8,7 @@
   "errorInsufficientBalance": "服务商账户余额不足。",
   "errorContentPolicy": "提示词未通过服务商内容审核，请调整提示词后重试。",
   "errorInvalidParameter": "服务商拒绝了部分生成设置，请调整分辨率、宽高比或时长后重试。",
+  "errorUnresolvedInput": "请先在上游节点生成图片，或移除这条连线。",
   "errorNetworkTimeout": "网络超时，请稍后重试。",
   "errorNetworkOffline": "无法连接到服务商，请检查网络后重试。",
   "errorProviderServer": "服务商服务暂不可用，请稍后重试。",

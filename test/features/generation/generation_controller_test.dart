@@ -48,7 +48,8 @@ class _FakeNodeRepo implements NodeRepository {
   final List<String> softDeleted = [];
   int _idSeq = 0;
 
-  /// 置 true：listByCanvas 抛 InkError（产物落点数不出现存产物的降级路径）。
+  int canvasReads = 0;
+  final lookups = <String>[];
   bool listThrows = false;
 
   @override
@@ -95,7 +96,10 @@ class _FakeNodeRepo implements NodeRepository {
   }
 
   @override
-  Future<Map<String, Object?>?> findById(String id) async => rows[id];
+  Future<Map<String, Object?>?> findById(String id) async {
+    lookups.add(id);
+    return rows[id];
+  }
   @override
   Future<int> softDelete(String id) async {
     softDeleted.add(id);
@@ -106,6 +110,7 @@ class _FakeNodeRepo implements NodeRepository {
   /// 产物落点要数 config 名下现存产物：按画布过滤现存行（软删的行已从 rows 移除）。
   @override
   Future<List<Map<String, Object?>>> listByCanvas(String canvasId) async {
+    canvasReads++;
     if (listThrows) throw const LocalIOError();
     return rows.values.where((r) => r['canvas_id'] == canvasId).toList();
   }
@@ -259,10 +264,15 @@ class _RecordingRegistry extends JobsRegistry {
 
 class _FakeEdgeRepo implements EdgeRepository {
   final List<Map<String, Object?>> rows = [];
+  bool listThrows = false;
+  int incomingReads = 0;
 
   @override
-  Future<List<Map<String, Object?>>> listIncoming(String targetNodeId) async =>
-      rows.where((r) => r['target_node_id'] == targetNodeId).toList();
+  Future<List<Map<String, Object?>>> listIncoming(String targetNodeId) async {
+    incomingReads++;
+    if (listThrows) throw const LocalIOError();
+    return rows.where((r) => r['target_node_id'] == targetNodeId).toList();
+  }
 
   @override
   Future<String> create({
@@ -387,7 +397,10 @@ class _FakeResolver implements FileResolverService {
     required String projectId,
     required String canvasId,
     required String relativePath,
-  }) => File('/fake/$projectId/$canvasId/$relativePath');
+  }) {
+    if (relativePath.startsWith('../')) throw PathSecurityError('invalid path');
+    return File('/fake/$projectId/$canvasId/$relativePath');
+  }
   @override
   String toRelative({
     required String projectId,
@@ -435,6 +448,21 @@ void main() {
     logger: logger,
   );
 
+  void useCapableProvider({int maxRefImages = 4}) {
+    registry = CachingProviderRegistry({
+      providerId: () => FakeProvider(
+        capabilities: fakeImageCapabilities(
+          id: providerId,
+          modes: const <GenerationMode>[
+            GenerationMode.textToImage,
+            GenerationMode.imageToImage,
+          ],
+          maxRefImages: maxRefImages,
+        ),
+      ),
+    });
+  }
+
   setUp(() {
     nodes = _FakeNodeRepo();
     edges = _FakeEdgeRepo();
@@ -442,9 +470,7 @@ void main() {
     jobs = _FakeJobRepo();
     secure = _FakeSecure();
     queue = _FakeJobQueue(const JobStatus.success(remoteUrls: []));
-    registry = CachingProviderRegistry({
-      providerId: () => throw UnimplementedError('not called in tests'),
-    });
+    useCapableProvider();
     canvasRepo = _FakeCanvasRepo();
     laneRepo = _FakeLaneRepo();
     jobsRegistry = _RecordingRegistry();
@@ -519,21 +545,6 @@ void main() {
       },
     };
     return id;
-  }
-
-  void useCapableProvider({int maxRefImages = 4}) {
-    registry = CachingProviderRegistry({
-      providerId: () => FakeProvider(
-        capabilities: fakeImageCapabilities(
-          id: providerId,
-          modes: const <GenerationMode>[
-            GenerationMode.textToImage,
-            GenerationMode.imageToImage,
-          ],
-          maxRefImages: maxRefImages,
-        ),
-      ),
-    });
   }
 
   test(
@@ -1226,25 +1237,24 @@ void main() {
       );
     });
 
-    test('数不出现存产物（读库失败）→ 不拦生成，落第 0 格，留一条 warn', () async {
-      final cfg = await seedPlacedConfig();
-      nodes.listThrows = true;
+    for (final read in ['nodes', 'edges']) {
+      test('读取 $read 失败时记录节点并阻断生成', () async {
+        final cfg = await seedPlacedConfig();
+        nodes.listThrows = read == 'nodes';
+        edges.listThrows = read == 'edges';
+        seedDataEdge(sourceId: 'img', targetId: cfg);
 
-      final jobId = await buildCtrl().submitFromConfigNode(cfg);
+        await expectLater(buildCtrl().submitFromConfigNode(cfg), throwsA(isA<LocalIOError>()));
 
-      expect(jobId, isNotEmpty, reason: '落点只关乎好不好看，不值得拦下一次生成');
-      final created = nodes.creates.single;
-      expect(created['position_x'], column);
-      expect(created['position_y'], 50.0);
-      expect(
-        logger.byLevel(InkLogLevel.warn).where(
-              (r) =>
-                  r.module == 'generation.controller' &&
-                  r.extra?['config_node_id'] == cfg,
-            ),
-        isNotEmpty,
-      );
-    });
+        expect(nodes.creates, isEmpty);
+        expect(jobs.creates, isEmpty);
+        expect(queue.lastTask, isNull);
+        final extra = logger.byLevel(InkLogLevel.warn).single.extra!;
+        expect(extra['config_node_id'], cfg);
+        expect(extra['reason'], isNotEmpty);
+        if (read == 'nodes') expect(extra['source_node_id'], 'img');
+      });
+    }
   });
 
   group('批量 slot 预建（M2 生产侧）', () {
@@ -1454,31 +1464,61 @@ void main() {
       expect(task.refImagePaths.first, contains('images/ref.png'));
     });
 
-    test('源节点已删 / image_url 空 → 该边静默跳过', () async {
+    for (final source in ['config', 'missing', 'empty', 'video', 'unsafe', 'noProject']) {
+      test('IN-2.4 参考图不可用时整批不提交（$source）', () async {
+        final cfg = await seedConfigNode(projectId: source == 'noProject' ? null : 'proj-1');
+        (nodes.rows[cfg]!['type_config']! as Map<String, Object?>)['batch_size'] = 3;
+        await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+        if (source != 'noProject') {
+          seedRefImageNode(id: 'ok', imageUrl: 'images/ok.png');
+          seedDataEdge(sourceId: 'ok', targetId: cfg);
+        }
+        if (source != 'missing') {
+          nodes.rows[source] = {
+            'id': source,
+            'canvas_id': 'cvx',
+            'type': source == 'video' ? 'video' : 'image',
+            'node_role': source == 'config' ? 'config' : 'result',
+            'type_config': <String, Object?>{
+              if (source == 'video') 'video_url': 'videos/v.mp4',
+              if (source == 'unsafe') 'image_url': '../escape.png',
+              if (source == 'noProject') 'image_url': 'images/a.png',
+            },
+          };
+        }
+        seedDataEdge(sourceId: source, targetId: cfg);
+
+        await expectLater(
+          buildCtrl().submitFromConfigNode(cfg),
+          throwsA(isA<InkError>().having((e) => e.code, 'code', InkErrorCode.unresolvedInput)),
+        );
+        expect(nodes.creates, isEmpty);
+        expect(jobs.creates, isEmpty);
+        expect(batchResults.rows, isEmpty);
+        expect(queue.lastTask, isNull);
+      });
+    }
+
+    test('不支持参考图时忽略缺失的源，仍合并文本', () async {
+      useCapableProvider(maxRefImages: 0);
       final cfg = await seedConfigNode();
       await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
-      // img1 有 url；img2 url 空；img3 不存在（FakeNodeRepo.findById 返回 null）
-      seedRefImageNode(id: 'img1', imageUrl: 'images/ok.png');
-      seedRefImageNode(id: 'img2', imageUrl: '');
-      seedDataEdge(sourceId: 'img1', targetId: cfg);
-      seedDataEdge(sourceId: 'img2', targetId: cfg);
-      seedDataEdge(sourceId: 'img3-missing', targetId: cfg);
+      nodes.rows['txt'] = {
+        'id': 'txt',
+        'canvas_id': 'cvx',
+        'type': 'text',
+        'node_role': 'config',
+        'label': 'fog',
+      };
+      seedDataEdge(sourceId: 'missing', targetId: cfg);
+      seedDataEdge(sourceId: 'txt', targetId: cfg);
 
       await buildCtrl().submitFromConfigNode(cfg);
-      final task = queue.lastTask!;
-      expect(task.refImagePaths, hasLength(1));
-    });
 
-    test('projectId 为空（单测占位）→ 不解析 refImages', () async {
-      final cfg = await seedConfigNode(projectId: null);
-      await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
-      seedRefImageNode(id: 'img1', imageUrl: 'images/a.png');
-      seedDataEdge(sourceId: 'img1', targetId: cfg);
-
-      await buildCtrl().submitFromConfigNode(cfg);
-      final task = queue.lastTask!;
-      expect(task.refImagePaths, isEmpty);
-      expect(task.mode, GenerationMode.textToImage);
+      expect(queue.lastTask!.mode, GenerationMode.textToImage);
+      expect(queue.lastTask!.prompt, 'fog, a cat');
+      expect(queue.lastTask!.refImagePaths, isEmpty);
+      expect(nodes.lookups, isNot(contains('txt')));
     });
 
     test('narrative / generation_source edge 不参与 refImages', () async {
@@ -1577,22 +1617,73 @@ void main() {
       expect(plain.containsKey('seed_override'), isFalse, reason: '种子来自节点设置时不写标记');
     });
 
-    test('data 入边：图像源记 image_url，文本源记 text，查不到的源只记 id', () async {
+    test('配置参考图占用配额，超限图不进快照，文本按连线时间合并', () async {
+      useCapableProvider(maxRefImages: 1);
+      final cfg = await seedConfigNode();
+      await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+      nodes.rows['A'] = {
+        'id': 'A',
+        'canvas_id': 'cvx',
+        'type': 'image',
+        'node_role': 'config',
+      };
+      seedRefImageNode(id: 'take', imageUrl: 'images/take.png');
+      nodes.rows['take']!['source_node_id'] = 'A';
+      seedRefImageNode(id: 'extra', imageUrl: 'images/extra.png');
+      seedDataEdge(sourceId: 'A', targetId: cfg);
+      seedDataEdge(sourceId: 'extra', targetId: cfg);
+      for (final day in [2, 1]) {
+        final id = 'txt$day';
+        nodes.rows[id] = {
+          'id': id,
+          'canvas_id': 'cvx',
+          'type': 'text',
+          'node_role': 'config',
+          'type_config': {'text': '  day $day  '},
+        };
+        seedDataEdge(sourceId: id, targetId: cfg);
+        edges.rows.last['created_at'] = DateTime.utc(2026, 1, day);
+      }
+
+      await buildCtrl().submitFromConfigNode(cfg);
+
+      final task = queue.lastTask!;
+      expect(task.mode, GenerationMode.imageToImage);
+      expect(task.refImagePaths.first, endsWith('images/take.png'));
+      expect(task.prompt, 'day 1, day 2, a cat');
+      expect(logger.byLevel(InkLogLevel.warn).single.extra, containsPair('requested', 2));
+      expect(snapshotOfFirstResult()['sources'], [
+        {
+          'role': 'reference',
+          'source_node_id': 'A',
+          'resolved_result_id': 'take',
+          'resolved_path': 'canvases/cvx/images/take.png',
+        },
+        {'node_id': 'txt2', 'role': 'reference', 'text': 'day 2'},
+        {'node_id': 'txt1', 'role': 'reference', 'text': 'day 1'},
+      ]);
+    });
+
+    test('IN-3.1 自引用和孤立产物钉住自身，文本回落到标签，未使用的口不进快照', () async {
       useCapableProvider();
       final cfg = await seedConfigNodeWithCharacters(characterIds: const <String>[]);
       seedRefImageNode(id: 'img1', imageUrl: 'images/a.png');
-      // 正文为空 → 取 label，与并进提示词的口径一致。
+      nodes.rows['img1']!['source_node_id'] = cfg;
+      seedRefImageNode(id: 'img2', imageUrl: 'images/b.png');
+      nodes.rows['img2']!['source_node_id'] = 'deleted';
+      // 正文为空时取标签。
       nodes.rows['txt1'] = <String, Object?>{
         'id': 'txt1',
         'canvas_id': 'cvx',
         'project_id': 'proj-1',
         'type': 'text',
-        'node_role': 'content',
+        'node_role': 'config',
         'label': 'with fog',
         'type_config': <String, Object?>{'text': '  '},
       };
       seedDataEdge(sourceId: 'img1', targetId: cfg);
       seedDataEdge(sourceId: 'txt1', targetId: cfg);
+      seedDataEdge(sourceId: 'img2', targetId: cfg);
       seedDataEdge(sourceId: 'ghost', targetId: cfg, role: 'last_frame');
       // narrative 边不是输入，不进 sources。
       edges.rows.add(<String, Object?>{
@@ -1607,16 +1698,29 @@ void main() {
 
       await buildCtrl().submitFromConfigNode(cfg);
 
-      expect(snapshotOfFirstResult()['sources'], <Map<String, Object?>>[
-        <String, Object?>{'node_id': 'img1', 'role': 'reference', 'image_url': 'images/a.png'},
-        <String, Object?>{'node_id': 'txt1', 'role': 'reference', 'text': 'with fog'},
-        <String, Object?>{'node_id': 'ghost', 'role': 'last_frame'},
+      expect(queue.lastTask!.refImagePaths, [
+        '/fake/proj-1/cvx/images/a.png',
+        '/fake/proj-1/cvx/images/b.png',
       ]);
-      expect(
-        logger.byLevel(InkLogLevel.warn).where((r) => r.extra?['source_node_id'] == 'ghost'),
-        isNotEmpty,
-        reason: '查不到的源留一条 warn，不阻断生成',
-      );
+      expect(queue.lastTask!.prompt, 'with fog, a cat');
+      expect(snapshotOfFirstResult()['sources'], <Map<String, Object?>>[
+        {
+          'source_node_id': 'img1',
+          'role': 'reference',
+          'resolved_result_id': 'img1',
+          'resolved_path': 'canvases/cvx/images/a.png',
+        },
+        {'node_id': 'txt1', 'role': 'reference', 'text': 'with fog'},
+        {
+          'source_node_id': 'img2',
+          'role': 'reference',
+          'resolved_result_id': 'img2',
+          'resolved_path': 'canvases/cvx/images/b.png',
+        },
+      ]);
+      expect(nodes.canvasReads, 1);
+      expect(edges.incomingReads, 1);
+      expect(nodes.lookups, isNot(contains(anyOf('img1', 'img2', 'txt1', 'ghost'))));
     });
 
     test('挂载角色 character_ids 原序进快照', () async {

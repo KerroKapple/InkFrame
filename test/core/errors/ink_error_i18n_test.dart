@@ -30,6 +30,7 @@ InkError _errorFor(InkErrorCode code) => switch (code) {
       InkErrorCode.networkOffline =>
         NetworkError(code: code),
       InkErrorCode.modelRefusal => const RefusalError(),
+      InkErrorCode.unresolvedInput => const UnresolvedInputError(),
       InkErrorCode.downloadFailed => const DownloadError(),
       InkErrorCode.localIOError => const LocalIOError(),
       InkErrorCode.cancelledByUser => const CancelledError.byUser(),

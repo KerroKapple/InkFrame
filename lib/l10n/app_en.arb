@@ -11,6 +11,7 @@
   "errorInsufficientBalance": "Provider account has insufficient balance.",
   "errorContentPolicy": "The provider's content policy rejected this prompt. Adjust the prompt and try again.",
   "errorInvalidParameter": "The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.",
+  "errorUnresolvedInput": "Generate an image on the connected node or remove the connection.",
   "errorNetworkTimeout": "Network timed out. Please retry.",
   "errorNetworkOffline": "Couldn't reach the provider. Check your network connection, then retry.",
   "errorProviderServer": "The provider service is unavailable. Please retry.",
