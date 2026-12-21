@@ -1,5 +1,6 @@
 // buildGenInputs：一次生成用到的输入 → result 节点 type_config.gen_inputs 的快照（纯函数）。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkframe/core/graph/input_resolver.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
 import 'package:inkframe/core/models/shot_language.dart';
 import 'package:inkframe/features/generation/services/gen_inputs_snapshot.dart';
@@ -33,6 +34,36 @@ Map<String, Object?> _build({
     );
 
 void main() {
+  test('IN-3.1 按解析时的首帧写入两个节点 id 和项目相对路径', () {
+    final image = InputResolver.resolve(
+      incoming: const [(sourceNodeId: 'A', role: InputRole.firstFrame)],
+      nodes: [
+        const InputNode(id: 'A'),
+        InputNode(
+          id: 'take2', isResult: true, sourceNodeId: 'A',
+          imageUrl: r'images\two.png', createdAt: DateTime.utc(2026, 2),
+        ),
+        InputNode(
+          id: 'take1', isResult: true, sourceNodeId: 'A',
+          imageUrl: 'images/one.png', createdAt: DateTime.utc(2026),
+        ),
+      ],
+    ).single as ResolvedImage;
+    final snapshot = _build(sources: [
+      snapshotImageSource(image, canvasId: 'c1'),
+      const GenInputSource(nodeId: 'txt', role: 'reference', text: 'fog'),
+    ]);
+    expect(snapshot['sources'], [
+      {
+        'role': 'first_frame',
+        'source_node_id': 'A',
+        'resolved_result_id': 'take2',
+        'resolved_path': 'canvases/c1/images/two.png',
+      },
+      {'node_id': 'txt', 'role': 'reference', 'text': 'fog'},
+    ]);
+  });
+
   test('只写有值的键；不含 batch_size', () {
     final Map<String, Object?> minimal = _build(
       configTypeConfig: const <String, Object?>{'prompt': 'a cat', 'batch_size': 4},
