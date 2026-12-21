@@ -3,6 +3,9 @@ import 'dart:async';
 
 import '../../core/interfaces/generation_provider.dart';
 import '../../core/interfaces/job_media_persister.dart';
+import '../../core/interfaces/job_repository.dart';
+import '../../core/models/generation_task.dart';
+import '../../core/models/provider_capabilities.dart';
 import 'job_handle_impl.dart';
 
 /// 队列日志 module 名（内部标识，非 i18n）。
@@ -25,6 +28,19 @@ class RunningJob implements CancelSignal {
   String? providerJobId;
   @override
   bool cancelled = false;
+  @override
+  bool suspended = false;
+
+  Future<void> sleep(Duration duration) {
+    if (suspended || cancelled) return Future.value();
+    final completer = Completer<void>();
+    sleeper = completer;
+    final timer = Timer(duration, wake);
+    return completer.future.whenComplete(() {
+      timer.cancel();
+      sleeper = null;
+    });
+  }
 
   /// 当前退避睡眠的句柄；cancel/dispose 经 [wake] 提前唤醒。
   Completer<void>? sleeper;
@@ -34,3 +50,18 @@ class RunningJob implements CancelSignal {
     if (s != null && !s.isCompleted) s.complete();
   }
 }
+
+// 续轮不提交。提示词、分辨率和比例仅填构造必需的占位值。
+GenerationTask pollingTask(ResumableJob job) => GenerationTask(
+      jobId: job.jobId,
+      providerId: job.providerId,
+      projectId: job.projectId,
+      canvasId: job.canvasId,
+      resultNodeId: job.resultNodeId,
+      batchSize: job.batchSize,
+      seed: job.seed,
+      mode: job.isVideo ? GenerationMode.textToVideo : GenerationMode.textToImage,
+      prompt: '',
+      resolution: Resolution.p1080,
+      aspectRatio: AspectRatio.r1x1,
+    );

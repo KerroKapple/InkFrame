@@ -48,6 +48,8 @@ class _FakeQueue implements JobQueueService {
 
   @override
   Future<void> init() async {}
+  @override
+  List<ResumedJob> resume() => const [];
 
   @override
   Future<JobHandle> submit(GenerationTask task) => throw UnimplementedError();

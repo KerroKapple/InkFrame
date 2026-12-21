@@ -22,6 +22,8 @@ import 'package:inkframe/services/file_resolver_service.dart';
 import 'package:inkframe/services/job_queue_service.dart';
 import 'package:path/path.dart' as p;
 
+import '../_harness/fake_batch_result.dart';
+
 /// FakeProvider：可配置 submit/poll/cancel 行为，用于精确控制场景。
 class FakeProvider implements Submittable, Pollable, Cancellable, KeyValidatable {
   FakeProvider({
@@ -149,6 +151,11 @@ class _GatedProvider extends FakeProvider {
   }
 }
 
+class _LocalGatedProvider extends _GatedProvider {
+  @override
+  Future<JobId> submit(GenerationTask task) async => 'local://cache/${task.jobId}';
+}
+
 GenerationTask _task(String jobId, String providerId) => GenerationTask(
       providerId: providerId,
       jobId: jobId,
@@ -231,14 +238,21 @@ class FakeJobRepository implements JobRepository {
     return 1;
   }
 
+  final candidates = <ResumableJob>[];
+
+  @override
+  Future<List<ResumableJob>> listResumable() async => candidates;
+
   @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
   }) async {
     var n = 0;
     for (final row in rows.values) {
+      if (excludeJobIds.contains(row['id'])) continue;
       final cur = row['status'] as String?;
       if (cur == null || !fromStatuses.contains(cur)) continue;
       transitions.add((id: row['id'] as String, from: cur, to: toStatus));
@@ -792,7 +806,7 @@ void main() {
       svc.dispose();
     });
 
-    test('init() 把 pending/submitted/polling orphan 标 cancelledOnExit', () async {
+    test('init() 取消无远端 ID 的 pending/submitted/polling 孤儿', () async {
       final repo = FakeJobRepository()
         ..seedRow('orphan-1', 'submitted')
         ..seedRow('orphan-2', 'polling')
@@ -1099,6 +1113,8 @@ void main() {
       await gated.reachedPoll.future.timeout(const Duration(seconds: 5));
       await svc.cancel('j1');
       expect(repo.rows['j1']!['status'], 'cancelled');
+      expect(repo.rows['j1']!['error_code'], 'cancelled_by_user');
+      expect(gated.cancelCalls, 1);
 
       // 放 gate：poll 返回 success，但 cancel 已赢——不得对外发 success
       gated.gate.complete(const JobStatus.success(remoteUrls: ['late']));
@@ -1134,17 +1150,80 @@ void main() {
       svc.dispose();
     });
 
-    test('dispose 立即终结 running handle（不等 poll 返回）', () async {
+    test('dispose 仍取消 local:// 任务', () async {
+      final local = _LocalGatedProvider();
+      final repo = FakeJobRepository()..seedPending('local');
+      final svc = _build(_registryOf({'gated': local}), repo: repo);
+      final handle = await svc.submit(_task('local', 'gated'));
+      await local.reachedPoll.future;
+      svc.dispose();
+      local.gate.complete(const JobStatus.success(remoteUrls: []));
+      await handle.done;
+      await pumpEventQueue();
+      expect(repo.rows['local']!['status'], 'cancelled');
+      expect(repo.rows['local']!['error_code'], 'cancelled_on_exit');
+    });
+
+    test('dispose 暂停远端任务，迟到的 poll 失败不改行和槽位', () async {
       final gated = _GatedProvider();
-      final svc = _build(_registryOf({'gated': gated}));
-      final h = await svc.submit(_task('j1', 'gated'));
+      final repo = FakeJobRepository()..seedPending('j1');
+      final slots = FakeBatchResultRepo();
+      await slots.create(nodeId: 'n', jobId: 'j1', slotIndex: 0, status: 'generating');
+      final svc = InMemoryJobQueueService(
+        registry: _registryOf({'gated': gated}),
+        repo: repo,
+        batchResultRepo: slots,
+      );
+      final h = await svc.submit(_task('j1', 'gated').copyWith(batchSize: 2));
       await gated.reachedPoll.future.timeout(const Duration(seconds: 5));
-
-      svc.dispose(); // gate 永不放开——修复前 handle 永挂
+      final before = Map.of(repo.rows['j1']!);
+      svc.dispose();
       final terminal = await h.done.timeout(const Duration(seconds: 5));
+      expect((terminal as JobFailure).error.code, InkErrorCode.cancelledOnExit);
+      gated.gate.completeError(const LocalIOError());
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.rows['j1'], before);
+      expect(slots.rows.values.single['status'], 'generating');
+      expect(gated.cancelCalls, 0);
+      final replay = await h.status.first;
+      expect((replay as JobFailure).error.code, InkErrorCode.cancelledOnExit);
+    });
 
-      expect(terminal, isA<JobFailure>());
-      expect((terminal as JobFailure).error.code, InkErrorCode.cancelledByUser);
+    test('续轮占并发槽，排队时可取消，退避期间退出不写 cancelled', () async {
+      final fake = FakeProvider(
+        providerId: 'fake',
+        maxConcurrentJobs: 1,
+        pollSequence: const [JobStatus.inProgress(progress: 0.4)],
+      );
+      final repo = FakeJobRepository();
+      for (final id in ['one', 'two', 'three']) {
+        repo.seedRow(id, 'polling');
+        repo.candidates.add(ResumableJob(
+          jobId: id, providerId: 'fake', projectId: 'p', canvasId: 'c',
+          resultNodeId: 'r-$id', sourceNodeId: 'src', remoteTaskId: 'paid-$id',
+          batchSize: 1, isVideo: true,
+        ));
+      }
+      final svc = _build(
+        _registryOf({'fake': fake}),
+        repo: repo,
+        pollInitialInterval: const Duration(seconds: 30),
+        pollMaxInterval: const Duration(seconds: 30),
+      );
+      await svc.init();
+      final handles = svc.resume();
+      expect(handles, hasLength(3));
+      await handles.first.$2.status.first;
+      expect(fake.pollCalls, 1);
+      expect(fake.submitCalls, 0);
+      await svc.cancel('two');
+      expect(repo.rows['two']!['error_code'], 'cancelled_by_user');
+      svc.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(repo.rows['one']!['status'], 'polling');
+      expect(repo.rows['three']!['status'], 'polling');
+      final pending = await handles.last.$2.done;
+      expect((pending as JobFailure).error.code, InkErrorCode.cancelledOnExit);
     });
 
     test('cancel 可中断退避睡眠（30s interval 下仍秒级收敛）', () async {

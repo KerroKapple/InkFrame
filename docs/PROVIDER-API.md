@@ -191,12 +191,12 @@ polling / success / error / cancelled / timeout，见 `lib/storage/schema/001_in
 | 阶段 | 定义 | 谁负责推进 |
 |---|---|---|
 | `pending` | 已创建 result 节点，未提交 Provider，等待槽位 | JobQueueService |
-| `submitted` | 已调 `submit()` 拿到 task_id | Provider.submit |
+| `submitted` | 开始调用 `submit()`，返回后另存 `remote_task_id` | JobQueueService |
 | `polling` | 进入轮询循环；每次 `poll()` 返回 inProgress 不改状态 | JobQueueService 驱动 |
 | `success` | `poll()` 返回 success **且** 产物下载成功 | 下载阶段闭环后才写 |
 | `error` | 任意阶段抛 `InkError` 且重试耗尽 | JobQueueService |
 | `timeout` | 轮询超过 pollTimeout | JobQueueService |
-| `cancelled` | 任意非终态被取消；`error_code=cancelled_by_user`（用户显式取消）或 `cancelled_on_exit`（app 启动对上次未结束 job 扫尾） | JobQueueService |
+| `cancelled` | 任意非终态被取消；`error_code=cancelled_by_user`（用户显式取消）或 `cancelled_on_exit`（退出或启动时回收无法续轮的任务） | JobQueueService |
 
 ### 5.2 submit() 契约
 
@@ -206,6 +206,7 @@ polling / success / error / cancelled / timeout，见 `lib/storage/schema/001_in
 
 ### 5.3 poll() 契约
 
+- **跨进程续轮**（[ADR-0017](adr/0017-resume-remote-jobs-on-restart.md)）启动或整库还原后，队列对 `submitted` / `polling` 中已有非 `local://` 远端 ID 的任务直接调用 `poll(id)`。项目、画布、结果节点须在世，服务商须仍已注册且实现 `Pollable`。不再调用 `submit()`。轮询超时从本次取得并发槽开始重新计算。
 - **单次调用**：一次 HTTP 请求 → 一个 `JobStatus`；**禁止**在 `poll()` 内 loop
 - **退避由上层**：`pollInitialInterval = 3s`, `pollBackoffMultiplier = 2.0`, `pollMaxInterval = 30s`（含随机 jitter）, `pollTimeout = 30min`——均为 `InMemoryJobQueueService` 构造参数默认值（见 `lib/services/job_queue_service.dart`），Provider 可经 `capabilities.pollInterval` / `capabilities.pollTimeout` 覆盖
 - **阶段性信号**：`JobStatus.inProgress(progress: 0.0-1.0)` 允许；Provider 不返回进度就填 0
@@ -213,7 +214,7 @@ polling / success / error / cancelled / timeout，见 `lib/storage/schema/001_in
 
 ### 5.4 cancel() 契约
 
-- 调用前 JobQueueService 已经把 `jobs.status` 置为 `cancelled_by_user`——`cancel()` 只负责通知 Provider
+- 用户主动取消时，JobQueueService 写入 `status=cancelled` 和 `error_code=cancelled_by_user`，再通知支持取消的服务商。退出暂停远端任务时不调用 `cancel()`。
 - 不保证远端真的停止扣费；UI 文案必须明示"可能已产生部分费用"
 - `cancel()` 失败（网络超时、task 已结束）**不抛错**，写 WARN 日志
 
@@ -286,7 +287,7 @@ network_timeout / network_offline / provider_5xx / provider_busy / download_fail
 
 **其他一律不重试**。白名单的唯一事实源是 `lib/core/errors/ink_error.dart` 顶层 `_retryable` 表，消费侧只读 `InkError.retryable`，禁止散落 switch。
 
-> **Planned**：JobQueueService 侧的自动重试调度（次数上限 + 指数退避）尚未实现（`job_queue_service.dart` 顶注 b3.1 明确「重试 / 续传未实现」）；当前可重试错误直接进 `error` 终态，由 UI "重试"按钮人工触发。
+> **Planned**：JobQueueService 侧的自动重试调度（次数上限 + 指数退避）尚未实现。轮询时抛出的可重试错误在本次超时期限内退避重试，终态失败不会自动重新提交。
 
 ### 6.3 映射规则（HTTP → InkError）
 
@@ -362,7 +363,7 @@ polling ─success─► downloading ──► local_ready (node.status = succes
                                      UI 提供"重试"入口
 ```
 
-> **Planned**：下载失败的自动重试 + 断点续传尚未实现（`job_queue_service.dart` 顶注 b3.1 明确「重试 / 续传未实现」）。
+> **Planned**：下载失败的自动重试 + 断点续传尚未实现。
 
 **Provider 层**只需要：
 
@@ -608,7 +609,7 @@ capabilities = 模板基线.copyWith(providerId: 'custom:<id>', displayName: dis
 
 - `main()` 在构建 ProviderContainer 前完成 `CustomProvidersFileService.load()`（对齐 `FilePreferencesService` 的 bootstrap 模式），经 `customProviderSourceProvider`（`lib/core/di/custom_providers.dart`，默认空实现）overrideWithValue 注入
 - `providerRegistryProvider` 构建时把 custom factory 并入内置映射（每个 providerId 一个 `ProviderRateLimiter`，dispose 挂 container 生命周期，同内置样板）；`providerCapabilitiesListProvider` 同步合并（custom 为空时原样返回内置 const 列表）——保持**同步可读**（image inspector 在 initState 里 `ref.read`）
-- **会话内不变**：改 json 须重启生效。`providerRegistryProvider` 禁止 invalidate（JobQueue 连锁重建会把运行中任务打成 cancelled）；运行时增删是下一切片（须走 registry 变异 + 旧实例驱逐，而非 invalidate）
+- **会话内不变**：改 json 须重启生效。`providerRegistryProvider` 禁止 invalidate（队列重建会中断当前轮询并回收无法续轮的任务）；运行时增删是下一切片（须走 registry 变异 + 旧实例驱逐，而非 invalidate）
 
 ---
 

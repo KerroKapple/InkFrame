@@ -129,7 +129,11 @@ class _FakeJobRepo implements JobRepository {
   Future<int> purgePerCanvasCap({required int cap}) =>
       throw UnimplementedError();
   @override
+  Future<List<ResumableJob>> listResumable() async => const [];
+
+  @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},

@@ -4,9 +4,10 @@ library;
 import '../errors/ink_error.dart';
 import '../models/generation_task.dart';
 
-/// 取消信号：媒体落盘只需读实时取消位（ISP——不暴露完整 RunningJob）。
+/// 用户取消要收敛槽位，退出暂停则停止回写。
 abstract class CancelSignal {
   bool get cancelled;
+  bool get suspended;
 }
 
 /// 生成产物落盘器：把 Provider 返回的 inlineBytes / remoteUrls 写到 canvas 目录，

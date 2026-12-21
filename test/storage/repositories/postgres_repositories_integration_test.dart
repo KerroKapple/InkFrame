@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/db/columns.dart';
 import 'package:inkframe/core/paths/app_paths.dart';
+import 'package:inkframe/providers/provider_registry.dart';
 import 'package:inkframe/services/file_resolver_service.dart';
 import 'package:inkframe/services/job_queue/job_media_persister.dart';
 import 'package:inkframe/services/job_queue/job_state_persister.dart';
@@ -22,6 +23,7 @@ import 'package:inkframe/storage/repositories/postgres_style_lane_repository.dar
 
 import 'package:postgres/postgres.dart';
 
+import '../../_harness/fake_providers.dart';
 import '../schema/pg_test_harness.dart';
 
 /// jobs 表读校验走裸 SQL，不走仓储。
@@ -778,10 +780,7 @@ void main() {
   });
 
   // 直接调用 softDeleteEmptyOrphanResults() 的守卫矩阵（防御纵深）。
-  // 注意：这是把收敛单独调用时的过滤契约——不是生产启动路径。生产里
-  // JobStatePersister.init() 会先把 pending/submitted/polling 全部 bulkTransition
-  // 成 cancelled，再跑收敛，届时不存在在途 job（见下方 full-init() 用例）。故场景
-  // (c) 的「在途 job 保护」是 direct-call 路径的防御纵深守卫，非启动语义。
+  // 启动时仍在途的远端任务也靠同一道守卫保护空壳。
   test('NodeRepository.softDeleteEmptyOrphanResults 直调守卫矩阵（防御纵深，LB-14）',
       () async {
     try {
@@ -809,8 +808,6 @@ void main() {
       );
       await batch.create(nodeId: b, jobId: jb, slotIndex: 0, status: 'success');
       // (c) 空 result 但有 LIVE polling job（result_node_id=c）→ 直调时保留。
-      // 防御纵深：仅当收敛被单独调用、且 job 仍在途时才成立；启动路径下 job 已先被
-      // 取消（见 full-init() 用例），故该节点在生产里会被清扫，不会被此守卫救回。
       final c =
           await nodes.create(canvasId: cid, type: 'image', nodeRole: 'result');
       final jc = await jobs.create(
@@ -848,11 +845,52 @@ void main() {
     }
   });
 
-  // 生产启动全序列：init() 先取消在途 job（bulkTransition），再收敛空壳。故崩溃时
-  // 处于 polling 的空 result 节点，其 job 会被取消、随后节点被清扫——证明真实
-  // post-recovery 路径，而非 direct-call 守卫。
-  test('JobStatePersister.init() 全序列：崩溃时 polling 的空 result 节点被取消后清扫（LB-14）',
-      () async {
+  test('listResumable 只读在世项目、画布和结果上的远端任务', () async {
+    try {
+      final h = req();
+      final projects = PostgresProjectRepository(h.conn);
+      final canvases = PostgresCanvasRepository(h.conn);
+      final nodes = PostgresNodeRepository(h.conn);
+      final jobs = PostgresJobRepository(h.conn);
+      final pid = await projects.create(name: 'P');
+      final cid = await canvases.create(projectId: pid, name: 'C');
+      final src = await nodes.create(canvasId: cid, type: 'video', nodeRole: 'config');
+      final result = await nodes.create(canvasId: cid, type: 'video', nodeRole: 'result');
+      final id = await jobs.create(
+        canvasId: cid, sourceNodeId: src, resultNodeId: result,
+        providerId: 'video', jobType: 'video', fullPrompt: '', userPrompt: '',
+        parameters: {'seed': 42},
+      );
+      await jobs.update(id, {'remote_task_id': 'paid'});
+      expect(await jobs.listResumable(), isEmpty);
+      await jobs.update(id, {'status': 'submitted'});
+      final job = (await jobs.listResumable()).single;
+      expect(job.jobId, id);
+      expect(job.remoteTaskId, 'paid');
+      expect(job.projectId, pid);
+      expect(job.canvasId, cid);
+      expect(job.sourceNodeId, src);
+      expect(job.resultNodeId, result);
+      expect(job.isVideo, isTrue);
+      expect(job.seed, 42);
+      await jobs.update(id, {'status': 'success'});
+      expect(await jobs.listResumable(), isEmpty);
+      await jobs.update(id, {'status': 'polling'});
+      await projects.softDelete(pid);
+      expect(await jobs.listResumable(), isEmpty);
+      await projects.restore(pid);
+      await canvases.softDelete(cid);
+      expect(await jobs.listResumable(), isEmpty);
+      await canvases.restore(cid);
+      expect(await jobs.listResumable(), hasLength(1));
+      await nodes.softDelete(result);
+      expect(await jobs.listResumable(), isEmpty);
+    } on _Skip {
+      return;
+    }
+  });
+
+  test('JobStatePersister.init 保留可续轮任务，取消其余任务并回收对应槽位和空壳', () async {
     try {
       final h = req();
       final pid = await PostgresProjectRepository(h.conn).create(name: 'P');
@@ -860,40 +898,52 @@ void main() {
           .create(projectId: pid, name: 'C');
       final nodes = PostgresNodeRepository(h.conn);
       final jobs = PostgresJobRepository(h.conn);
+      final batch = PostgresBatchResultRepository(h.conn);
+      final src = await nodes.create(canvasId: cid, type: 'image', nodeRole: 'config');
 
-      // 崩溃现场：一个空 result 节点，其 job 崩溃时停在 polling（result_node_id 指向它）。
-      final crashed =
-          await nodes.create(canvasId: cid, type: 'image', nodeRole: 'result');
-      final job = await jobs.create(
-        canvasId: cid,
-        sourceNodeId: crashed,
-        resultNodeId: crashed,
-        providerId: 'kling',
-        jobType: 'image',
-        fullPrompt: 'fp',
-        userPrompt: 'up',
-      );
-      await jobs.transitionStatus(
-        id: job,
-        fromStatuses: const ['pending'],
-        toStatus: 'polling',
-      );
+      Future<(String, String)> seed(String provider, String? remote) async {
+        final node = await nodes.create(
+          canvasId: cid, type: 'image', nodeRole: 'result', sourceNodeId: src,
+        );
+        final id = await jobs.create(
+          canvasId: cid, sourceNodeId: src, resultNodeId: node,
+          providerId: provider, jobType: 'image', fullPrompt: 'fp',
+          userPrompt: 'up', batchSize: 2,
+        );
+        await jobs.update(id, {'status': 'polling', 'remote_task_id': remote});
+        await batch.create(nodeId: node, jobId: id, slotIndex: 0, status: 'generating');
+        return (id, node);
+      }
 
-      // 驱动真实启动恢复序列（孤儿回收 → slot 收敛 → purge → 空壳收敛）。
+      final (kept, result) = await seed('live', 'paid');
+      final rejected = [
+        await seed('live', null),
+        await seed('live', 'local://cache/42'),
+        await seed('gone', 'remote'),
+        await seed('submit-only', 'remote'),
+      ];
       final persister = JobStatePersister(
-        repo: PostgresJobRepository(h.conn),
-        batchResults: PostgresBatchResultRepository(h.conn),
-        nodeRepo: PostgresNodeRepository(h.conn),
+        repo: jobs,
+        batchResults: batch,
+        nodeRepo: nodes,
         media: const NullJobMediaPersister(),
       );
-      await persister.init();
-
-      // 在途 job 先被取消（recovery）……
-      expect((await _jobRow(h, job))?['status'], 'cancelled',
-          reason: '在途 job 启动时被 bulkTransition 取消');
-      // ……随后空壳无在途 job 保护，被清扫进回收站。
-      expect(await nodes.findById(crashed), isNull,
-          reason: 'polling-at-crash 空壳在 job 取消后被清扫');
+      final recovered = await persister.init(CachingProviderRegistry({
+        'live': () => FakeProvider(),
+        'submit-only': () => FakeSubmittable(),
+      }));
+      expect(recovered.single.jobId, kept);
+      expect(recovered.single.batchSize, 2);
+      expect((await _jobRow(h, kept))?['status'], 'polling');
+      expect((await batch.findBySlot(result, 0))?['status'], 'generating');
+      expect(await nodes.findById(result), isNotNull);
+      for (final (id, node) in rejected) {
+        final row = await _jobRow(h, id);
+        expect(row?['status'], 'cancelled');
+        expect(row?['error_code'], 'cancelled_on_exit');
+        expect((await batch.findBySlot(node, 0))?['error_code'], 'cancelled_on_exit');
+        expect(await nodes.findById(node), isNull);
+      }
     } on _Skip {
       return;
     }

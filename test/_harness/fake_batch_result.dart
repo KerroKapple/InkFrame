@@ -100,13 +100,14 @@ class FakeBatchResultRepo implements BatchResultRepository {
 
   @override
   Future<int> finalizeAllPending({
+    List<String> excludeJobIds = const [],
     required String toStatus,
     String? errorCode,
   }) async {
     var n = 0;
     for (final id in rows.keys.toList()) {
       final r = rows[id]!;
-      if (r['status'] == 'generating') {
+      if (r['status'] == 'generating' && !excludeJobIds.contains(r['job_id'])) {
         rows[id] = <String, Object?>{
           ...r,
           'status': toStatus,

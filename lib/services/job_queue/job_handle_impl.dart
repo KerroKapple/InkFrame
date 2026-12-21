@@ -52,8 +52,9 @@ class JobHandleImpl implements JobHandle {
   Future<JobStatus> get done => _done.future;
 
   void emit(JobStatus s) {
+    if (_controller.isClosed) return;
     _last = s;
-    if (!_controller.isClosed) _controller.add(s);
+    _controller.add(s);
   }
 
   void complete(JobStatus terminal) {

@@ -97,7 +97,11 @@ class _InMemoryJobRepository implements JobRepository {
       throw UnimplementedError();
 
   @override
+  Future<List<ResumableJob>> listResumable() async => const [];
+
+  @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},

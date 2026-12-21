@@ -18,6 +18,8 @@ class _Cancel implements CancelSignal {
   _Cancel(this.cancelled);
   @override
   bool cancelled;
+  @override
+  bool suspended = false;
 }
 
 GenerationTask _task({int batchSize = 3, String jobId = 'j1'}) => GenerationTask(

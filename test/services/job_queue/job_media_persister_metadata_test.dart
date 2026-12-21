@@ -23,6 +23,8 @@ class _Cancel implements CancelSignal {
   _Cancel(this.cancelled);
   @override
   bool cancelled;
+  @override
+  bool suspended = false;
 }
 
 /// 真磁盘、临时目录——本卡断言的就是「写下去的文件能被读回来解析」。

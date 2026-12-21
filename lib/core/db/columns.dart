@@ -4,7 +4,7 @@
 //
 // schema 演进已落地的列增删（务必与真库一致）：
 //   v3 删除 jobs.retry_count / jobs.max_retries（重试由 JobQueue 内存退避负责）
-//   v4 删除 jobs.next_poll_at（cancel-on-restart，不做续轮）
+//   v4 删除 jobs.next_poll_at（ADR-0017 续轮从头计时，不依赖此列）
 // 故 JobCol 不含 retry_count / max_retries / next_poll_at。
 
 abstract final class ProjectCol {

@@ -61,6 +61,8 @@ class _CapturingQueue implements JobQueueService {
 
   @override
   Future<void> init() async {}
+  @override
+  List<ResumedJob> resume() => const [];
 
   @override
   Future<JobHandle> submit(GenerationTask task) async => throw UnimplementedError();

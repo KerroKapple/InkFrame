@@ -6,9 +6,11 @@ import '../../core/constants/job_statuses.dart';
 import '../../core/db/columns.dart';
 import '../../core/errors/ink_error.dart';
 import '../../core/interfaces/batch_result_repository.dart';
+import '../../core/interfaces/generation_provider.dart';
 import '../../core/interfaces/job_media_persister.dart';
 import '../../core/interfaces/job_repository.dart';
 import '../../core/interfaces/node_repository.dart';
+import '../../core/interfaces/provider_registry.dart';
 import '../../core/logging/logger_service.dart';
 import '../../core/models/generation_task.dart';
 import 'job_queue_util.dart';
@@ -33,21 +35,23 @@ class JobStatePersister {
   final LoggerService? _logger;
   final JobMediaPersister _media;
 
-  /// 启动初始化：批量把卡在 pending/submitted/polling 的孤儿 job 与仍 generating
-  /// 的孤儿 slot 收敛为 cancelled，再跑 jobs 表 housekeeping。未注入 repo 时 no-op。
-  Future<void> init() async {
+  /// 先确认可续轮的任务，再统一回收其余孤儿。
+  Future<List<ResumableJob>> init(ProviderRegistry registry) async {
     final repo = _repo;
-    if (repo == null) return;
-    // ME-02：pending 也在回收范围——建行后未 submit / dispose 前未跑的行
-    // 否则永远没有出口。
+    if (repo == null) return const [];
+    final candidates = await repo.listResumable();
+    final resumable = candidates.where((job) {
+      return registry.contains(job.providerId) &&
+          registry.get(job.providerId) is Pollable;
+    }).toList();
+    final keep = resumable.map((job) => job.jobId).toList();
     const orphanStatuses = [
       JobStatuses.pending,
       JobStatuses.submitted,
       JobStatuses.polling,
     ];
-    // 批量回收：一条 UPDATE 把所有遗留 in-flight job 终结为 cancelled，消除 N+1。
-    // 启动期无并发，无需 per-row from 守卫。
     final cancelled = await repo.bulkTransition(
+      excludeJobIds: keep,
       fromStatuses: orphanStatuses,
       toStatus: JobStatuses.cancelled,
       extra: {
@@ -62,11 +66,10 @@ class JobStatePersister {
       _logger?.info(kJobQueueLogModule, 'startup recovery: orphan jobs cancelled',
           extra: {'count': cancelled});
     }
-    // 孤儿 slot 同步收敛：启动期无在途 job，任何 generating 态 slot 都已无人推进，
-    // 不收敛则批量网格永久转圈。已终态 slot（success/error）不动。
     final batchRepo = _batchResults;
     if (batchRepo != null) {
       final slots = await batchRepo.finalizeAllPending(
+        excludeJobIds: keep,
         toStatus: SlotStatuses.cancelled,
         errorCode: InkErrorCode.cancelledOnExit.wire,
       );
@@ -86,9 +89,7 @@ class JobStatePersister {
     }
     // LB-14：孤儿回收之后再收敛崩溃遗留的空 result 壳（软删进回收站，
     // LB-15 可恢复）。同为 housekeeping——失败只 warn，绝不阻断启动。
-    // 注意 init 挂在 jobQueueServiceProvider 的首次解析上（懒：会话里第一次点「生成」、
-    // DB 恢复后重建队列），不只在启动时跑——此刻可能有导入壳正在复制，判据在仓储 SQL
-    // 里排除了本次 PG 实例启动后建的导入壳（postgres_node_repository.dart）。
+    // 在途任务由节点仓储的 NOT EXISTS 守卫保护。
     final nodeRepo = _nodeRepo;
     if (nodeRepo != null) {
       try {
@@ -104,6 +105,7 @@ class JobStatePersister {
             extra: {'error_code': e.code.wire});
       }
     }
+    return resumable;
   }
 
   /// 返回 affectedRows：0 = 行不存在或 status 不在 from 集合（如已被 cancel 抢写），
@@ -182,13 +184,16 @@ class JobStatePersister {
   Future<int?> persistCancel(
     String jobId, {
     required List<String> fromStatuses,
+    bool onExit = false,
   }) {
     return persistTransition(
       jobId,
       from: fromStatuses,
       to: JobStatuses.cancelled,
       extra: {
-        JobCol.errorCode: InkErrorCode.cancelledByUser.wire,
+        JobCol.errorCode: onExit
+            ? InkErrorCode.cancelledOnExit.wire
+            : InkErrorCode.cancelledByUser.wire,
         JobCol.completedAt: DateTime.now().toUtc().toIso8601String(),
       },
     );

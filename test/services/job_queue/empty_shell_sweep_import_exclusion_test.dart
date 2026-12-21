@@ -1,8 +1,7 @@
 // 队列 init 的空壳清扫（JobStatePersister.init → softDeleteEmptyOrphanResults）不碰正在复制的
 // 导入壳。
 //
-// 清扫挂在 jobQueueServiceProvider 的首次解析上——懒：会话里第一次点「生成」、DB 恢复后重建
-// 队列都会跑，不只在启动时。复制中的导入壳是「result、三个 url 皆空、无 slot、无 job」，
+// 启动和还原后重建队列时都会清扫。复制中的导入壳是「result、三个 url 皆空、无 slot、无 job」，
 // 不排除就会被软删，复制完回写写 0 行，重开画布卡片就没了。判据：本次 PG 实例启动之后建的
 // 导入壳（origin=import 且 created_at >= pg_postmaster_start_time()）不收；之前建的是上次
 // 进程崩溃遗留的空壳，照收。

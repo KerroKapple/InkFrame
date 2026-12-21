@@ -182,7 +182,11 @@ class _FakeJobRepo implements JobRepository {
   @override
   Future<int> purgePerCanvasCap({required int cap}) async => 0;
   @override
+  Future<List<ResumableJob>> listResumable() async => const [];
+
+  @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
@@ -230,6 +234,8 @@ class _FakeJobQueue implements JobQueueService {
 
   @override
   Future<void> init() async {}
+  @override
+  List<ResumedJob> resume() => const [];
   @override
   Future<JobHandle> submit(GenerationTask task) async {
     if (submitThrows) throw StateError('submit boom');
@@ -828,7 +834,7 @@ void main() {
       expect(jobs.creates.first['result_node_id'], nodes.creates.first['id']);
       expect(queue.lastTask?.prompt, 'a cat');
 
-      // 排空后台 _track future。
+      // 等待后台跟踪完成。
       await pumpEventQueue();
 
       final types = jobsRegistry.events.map((e) => e.runtimeType).toList();
@@ -918,8 +924,20 @@ void main() {
     },
   );
 
+  test('退出暂停不删除结果节点，也不发布终态卡片', () async {
+    final cfg = await seedConfigNode();
+    await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+    queue.finalStatus = const JobStatus.failure(error: CancelledError.onExit());
+
+    await buildCtrl().submitFromConfigNode(cfg);
+    await pumpEventQueue();
+
+    expect(jobsRegistry.events.last.isActive, isTrue);
+    expect(nodes.softDeleted, isEmpty);
+  });
+
   test(
-    '取消（done = failure，error 为 CancelledError）→ 末态 JobCancelled + softDelete',
+    '用户取消（done = failure，error 为 CancelledError.byUser）→ 末态 JobCancelled + softDelete',
     () async {
       final cfg = await seedConfigNode();
       await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');

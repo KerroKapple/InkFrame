@@ -147,8 +147,8 @@ class GenerationService {
 // keepAlive Provider 必须注册 onDispose（真实例：core/di/job_queue.dart）
 final jobQueueServiceProvider = FutureProvider<JobQueueService>((ref) async {
   final service = InMemoryJobQueueService(/* 注入 registry / repo / resolver ... */);
-  await service.init();
   ref.onDispose(service.dispose); // ← 必须
+  await service.init();
   return service;
 });
 
@@ -476,13 +476,17 @@ pending ──► submitted ──► polling ──► success
                  │              │   ╲► error
                  │              │    ╲► timeout
                  ▼              ▼     ╲
-              cancelled  ◄──────────── (任何阶段，含 app 退出)
+              cancelled  ◄──────────── (用户取消或无法续轮)
 ```
 
 `jobs.status` 的 CHECK 取值恰好是 7 个：`pending / submitted / polling / success / error / cancelled / timeout`。**末态只有一个 `cancelled`**；取消原因由 `jobs.error_code` 区分：
 
 - `cancelled_by_user`：用户主动调用 `cancel(jobId)`（`InMemoryJobQueueService.cancel`，写入见 `JobStatePersister.persistCancel`）。
-- `cancelled_on_exit`：app 启动时对上次未结束的 `pending / submitted / polling` 行做扫尾（`JobStatePersister.init()`，一条 bulkTransition）。启动期同时做两件收尾：孤儿 batch slot 收敛 `finalizeAllPending`（见下方「批量 slot 收敛」）与 jobs 表 housekeeping purge（`purgeExpired` 30 天保留 + `purgePerCanvasCap` 单画布 500 条，失败不阻断启动）。
+- `cancelled_on_exit` 只写入无法续轮的遗留任务。`JobStatePersister.init()` 批量回收这些行和遗留槽位，再清理空结果节点。清理终态任务仍按 30 天保留期和单画布 500 条上限执行。
+
+**启动续轮**（[ADR-0017](adr/0017-resume-remote-jobs-on-restart.md)）
+
+数据库就绪后，`resumeRemoteJobsProvider` 随队列实例启动，还原数据库重建队列后同样生效。每个实例只恢复一次。可续轮任务须处于 `submitted` 或 `polling`，有非 `local://` 的远端 ID，项目、画布、结果节点均在世，服务商仍已注册且实现 `Pollable`。退出只暂停这类任务，内存句柄以 `cancelled_on_exit` 结束，保留任务行、槽位和结果节点。续轮照常占并发槽，跳过提交，重新计时。新任务和续轮任务共用 `GenerationJobTracker` 更新任务卡片并触发通知。
 
 **出队策略：** FIFO，同 provider 按 `created_at` 升序；跨 provider 抢占全局槽位也按 FIFO，被 per-provider 上限卡住的 pending 会让位给后面 provider 槽位有空的任务（`_pickNextSchedulable`）。
 
@@ -506,7 +510,7 @@ slot 占位行 → JobQueue 下载阶段逐 slot 落终态（成功 → `success
 2. **cancel / error 保留已 success 的 slot**（部分成功拍板语义）：≥1 张成功即整体 job
    `success`，首张成功图作结果节点主图 `image_url`；用户中途取消只翻未完成 slot。
 3. **收敛链绝不抛出**——收敛失败仅记 WARN（抛出会跳过 emit、handle 永挂）；启动期
-   `JobStatePersister.init()` 的 `finalizeAllPending`（孤儿 slot → cancelled_on_exit）兜底。
+   `JobStatePersister.init()` 的 `finalizeAllPending`（跳过续轮任务，其余孤儿 slot → cancelled_on_exit）兜底。
 
 ### 5.2 ProviderRateLimiter — Token Bucket
 

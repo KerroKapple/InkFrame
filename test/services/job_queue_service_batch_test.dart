@@ -104,15 +104,21 @@ class _FakeJobRepo implements JobRepository {
     return 1;
   }
 
+  final candidates = <ResumableJob>[];
+
+  @override
+  Future<List<ResumableJob>> listResumable() async => candidates;
+
   @override
   Future<int> bulkTransition({
+    List<String> excludeJobIds = const [],
     required List<String> fromStatuses,
     required String toStatus,
     Map<String, Object?> extra = const <String, Object?>{},
   }) async {
     var n = 0;
     for (final row in rows.values) {
-      if (fromStatuses.contains(row['status'])) {
+      if (!excludeJobIds.contains(row['id']) && fromStatuses.contains(row['status'])) {
         row['status'] = toStatus;
         row.addAll(extra);
         n++;
@@ -494,12 +500,29 @@ void main() {
       svc.dispose();
     });
 
-    test('init() 孤儿回收：generating slot → cancelled(cancelled_on_exit)，终态 slot 不动',
+    test('init() 保留续轮槽位和成功槽位，回收无 ID 或服务商缺失的孤儿',
         () async {
       final registry = CachingProviderRegistry({
         'fake': () =>
             _FakeProvider(providerId: 'fake', pollSequence: const []),
       });
+      for (final provider in ['fake', 'gone']) {
+        repo.seed(provider, status: 'submitted');
+        repo.candidates.add(ResumableJob(
+          jobId: provider,
+          providerId: provider,
+          remoteTaskId: 'remote-$provider',
+          projectId: 'p',
+          canvasId: 'c',
+          sourceNodeId: 's',
+          resultNodeId: provider,
+          batchSize: 2,
+          isVideo: false,
+        ));
+        await batchRepo.create(
+          nodeId: provider, jobId: provider, slotIndex: 0, status: 'generating',
+        );
+      }
       repo.seed('jo1', status: 'polling');
       await _seedSlots(batchRepo, 'jo1', 1, status: 'success');
       await batchRepo.create(
@@ -514,8 +537,12 @@ void main() {
       );
       await svc.init();
 
+      expect(repo.rows['fake']!['status'], 'submitted');
+      expect((await batchRepo.findBySlot('fake', 0))?['status'], 'generating');
+      expect(repo.rows['gone']!['error_code'], 'cancelled_on_exit');
+      expect((await batchRepo.findBySlot('gone', 0))?['status'], 'cancelled');
       expect(repo.rows['jo1']!['status'], 'cancelled');
-      expect(_slot(batchRepo, 0)['status'], 'success');
+      expect((await batchRepo.findBySlot(_kNode, 0))?['status'], 'success');
       expect(_slot(batchRepo, 1)['status'], 'cancelled');
       expect(_slot(batchRepo, 1)['error_code'], 'cancelled_on_exit');
       svc.dispose();
@@ -675,6 +702,32 @@ void main() {
       expect(repo.rows['jz2']!['status'], 'success');
       expect(batchRepo.rows, isEmpty);
       svc.dispose();
+    });
+
+    test('下载途中退出不更新结果节点、任务行和槽位', () async {
+      final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
+        JobStatus.success(remoteUrls: ['first', 'second']),
+      ]);
+      repo.seed('paid');
+      await _seedSlots(batchRepo, 'paid', 2);
+      final downloader = _CancelAfterFirstDownloader();
+      final svc = _build(
+        registry: CachingProviderRegistry({'fake': () => provider}),
+        repo: repo,
+        nodeRepo: nodeRepo,
+        fileResolver: fileResolver,
+        batchRepo: batchRepo,
+        downloader: downloader,
+      );
+      downloader.afterFirst = () async => svc.dispose();
+      final handle = await svc.submit(_task(jobId: 'paid', batchSize: 2));
+      final terminal = await handle.done;
+      expect((terminal as JobFailure).error.code, InkErrorCode.cancelledOnExit);
+      await pumpEventQueue();
+      expect(downloader.calls, 1);
+      expect(repo.rows['paid']!['status'], 'submitted');
+      expect(nodeRepo.patches, isEmpty);
+      expect(batchRepo.rows.values.map((r) => r['status']), everyElement('generating'));
     });
 
     test('循环中取消：第 1 张后 cancel → 剩余 slot cancelled、已成功保留、job cancelled',

@@ -56,7 +56,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     CancelSignal running,
     InkError error,
   ) {
-    if (task.batchSize <= 1) return Future.value();
+    if (task.batchSize <= 1 || running.suspended) return Future.value();
     // 取消语境由 [lostToCancel]（running.cancelled + 竞态裁决）显式判定，
     // 绝不单凭 affectedRows==0 反推——二次失败写库同样是 0 行，但对外终态
     // 仍是原错误，slot 必须收敛 error。
@@ -97,6 +97,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
 
   /// 按 (resultNodeId, slotIndex) 定位 slot 行并 patch；行缺失静默跳过。
   Future<void> _updateSlot(
+    CancelSignal running,
     String resultNodeId,
     int slotIndex,
     Map<String, Object?> patch,
@@ -105,7 +106,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     if (repo == null) return;
     final row = await repo.findBySlot(resultNodeId, slotIndex);
     final id = row?[BatchResultCol.id];
-    if (id == null) return;
+    if (id == null || running.suspended) return;
     await repo.update(id.toString(), patch);
   }
 
@@ -220,6 +221,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
         relativePaths.add(relPath);
       }
       // 多张时只取首张做主图（PRD §4.4：image_url 单值；批量在 batch_results 表）。
+      if (running.suspended) return null;
       await nodeRepo.patchTypeConfig(resultNodeId, {
         'image_url': relativePaths.first,
         ..._imageMetaPatch(firstSize, task.seed),
@@ -265,6 +267,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     final count = min(bytesList.length, task.batchSize);
     for (var i = 0; i < count; i++) {
       // 每张写盘前看取消位：已取消则中断，剩余 slot 由下方统一收敛。
+      if (running.suspended) return null;
       if (running.cancelled) break;
       final relPath = 'images/${task.jobId}-$i.png';
       InkError? slotError;
@@ -299,8 +302,9 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           },
         );
       }
+      if (running.suspended) return null;
       if (slotError == null) {
-        await _updateSlot(resultNodeId, i,
+        await _updateSlot(running, resultNodeId, i,
             _slotSuccessPatch(relPath, size: size, seed: task.seed));
         if (firstSuccessRel == null) {
           firstSuccessRel = relPath;
@@ -313,9 +317,10 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           'slot_index': i,
           'error_code': slotError.code.wire,
         });
-        await _updateSlot(resultNodeId, i, _slotErrorPatch(slotError));
+        await _updateSlot(running, resultNodeId, i, _slotErrorPatch(slotError));
       }
     }
+    if (running.suspended) return null;
     if (running.cancelled) {
       // 取消中断：未完成 slot 收敛 cancelled；job 对外终态由 cancel 竞态裁决收口。
       await convergeSlots(
@@ -340,6 +345,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
             },
           );
     }
+    if (running.suspended) return null;
     await nodeRepo.patchTypeConfig(resultNodeId, {
       'image_url': firstSuccessRel,
       ..._imageMetaPatch(firstSuccessSize, task.seed),
@@ -416,6 +422,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
         relativePath: relPath,
       );
       await downloader.download(url: url, destination: file);
+      if (running.suspended) return null;
 
       final patch = <String, Object?>{urlKey: relPath};
 
@@ -467,6 +474,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
         }
       }
 
+      if (running.suspended) return null;
       await nodeRepo.patchTypeConfig(resultNodeId, patch);
       return null;
     } on VideoDownloadError catch (e) {
@@ -522,6 +530,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     final count = min(remoteUrls.length, task.batchSize);
     for (var i = 0; i < count; i++) {
       // 每张下载前看取消位：已取消则中断，剩余 slot 由下方统一收敛。
+      if (running.suspended) return null;
       if (running.cancelled) break;
       final relPath = 'images/${task.jobId}-$i.png';
       InkError? slotError;
@@ -533,6 +542,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           relativePath: relPath,
         );
         await downloader.download(url: remoteUrls[i], destination: file);
+        if (running.suspended) return null;
         size = await _probePngHeader(file, task.jobId); // XM-2
       } on VideoDownloadError catch (e) {
         slotError = DownloadError(
@@ -565,8 +575,9 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           },
         );
       }
+      if (running.suspended) return null;
       if (slotError == null) {
-        await _updateSlot(resultNodeId, i,
+        await _updateSlot(running, resultNodeId, i,
             _slotSuccessPatch(relPath, size: size, seed: task.seed));
         if (firstSuccessRel == null) {
           firstSuccessRel = relPath;
@@ -579,9 +590,10 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           'slot_index': i,
           'error_code': slotError.code.wire,
         });
-        await _updateSlot(resultNodeId, i, _slotErrorPatch(slotError));
+        await _updateSlot(running, resultNodeId, i, _slotErrorPatch(slotError));
       }
     }
+    if (running.suspended) return null;
     if (running.cancelled) {
       // 取消中断：未完成 slot 收敛 cancelled；job 对外终态由 cancel 竞态裁决收口。
       await convergeSlots(
@@ -607,6 +619,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
             },
           );
     }
+    if (running.suspended) return null;
     await nodeRepo.patchTypeConfig(resultNodeId, {
       'image_url': firstSuccessRel,
       ..._imageMetaPatch(firstSuccessSize, task.seed),

@@ -142,6 +142,7 @@ class PostgresBatchResultRepository
 
   @override
   Future<int> finalizeAllPending({
+    List<String> excludeJobIds = const [],
     required String toStatus,
     String? errorCode,
   }) {
@@ -151,10 +152,12 @@ class PostgresBatchResultRepository
         Sql.named(
           'UPDATE batch_results SET status = @st, completed_at = now()'
           '${hasEc ? ', error_code = @ec' : ''} '
-          "WHERE status = '${SlotStatuses.generating}'",
+          "WHERE status = '${SlotStatuses.generating}' "
+          'AND NOT (job_id = ANY(@keep))',
         ),
         parameters: <String, Object?>{
           'st': toStatus,
+          'keep': excludeJobIds,
           if (hasEc) 'ec': errorCode,
         },
       );

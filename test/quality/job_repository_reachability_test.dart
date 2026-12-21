@@ -5,6 +5,8 @@
 // 是活的（真 PG 冒烟测逐条断言过它们的语义），于是三年没人发现从未被调用。
 // 这类债只有源码级闸能抓：analyzer 不报「public 方法无人调用」，覆盖率反而满。
 //
+// 现在只为启动续轮读候选行，调用点在 JobStatePersister.init，仍逐项登记。
+//
 // 为什么不复用 `shell_transition_reachability_test.dart` 那套「扫 .<name>( 」：
 // 那一套**按名字判定、不按接收者类型**。外壳迁移的名字全局唯一，所以够用；
 // 仓储方法名在十几个仓储之间大面积重名（`findById` / `listByCanvas` /
@@ -45,6 +47,10 @@ final Map<String, (String, RegExp)> _kCallSites = <String, (String, RegExp)>{
   'transitionStatus': (
     'lib/services/job_queue/job_state_persister.dart',
     RegExp(r'(?<![\w$])repo\.transitionStatus\s*\('),
+  ),
+  'listResumable': (
+    'lib/services/job_queue/job_state_persister.dart',
+    RegExp(r'(?<![\w$])repo\.listResumable\s*\('),
   ),
   'bulkTransition': (
     'lib/services/job_queue/job_state_persister.dart',
