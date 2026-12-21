@@ -223,7 +223,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
           title: l.inspectorGroupKeyframes,
           children: [
             if (widget.node.canvasId != null)
-              NodeInputsSection(targetNode: widget.node, selectedCaps: selected),
+              NodeInputsSection(targetNode: widget.node),
             Padding(
               padding: const EdgeInsets.fromLTRB(InkSpacing.s12, InkSpacing.xs, InkSpacing.s12, 0),
               child: InspectorValue(l.inspectorVideoModeAuto),
@@ -323,7 +323,6 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
                 padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12),
                 child: CharactersSection(
                   targetNode: widget.node,
-                  selectedCaps: selected,
                   requireImageToImageMode: false,
                 ),
               ),

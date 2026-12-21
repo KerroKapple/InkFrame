@@ -191,6 +191,28 @@ class CanvasEdgesController
         if (_alive) state = AsyncData(previous);
         rethrow;
       }
+
+      // 同序入边按创建时间和 id 排列，复原的旧边不能留在末尾。
+      if (!_alive || edge.edgeType != EdgeType.data) return;
+      bool sameGroup(CanvasEdge e) =>
+          e.edgeType == EdgeType.data &&
+          e.targetNodeId == edge.targetNodeId &&
+          e.sortOrder == edge.sortOrder;
+      if (!previous.any(sameGroup)) return;
+      try {
+        final rows = await repo.listIncoming(edge.targetNodeId);
+        if (!_alive) return;
+        final ordered = rows.map(CanvasEdgeMapping.fromRow).where(sameGroup).toList();
+        final current = state.requireValue;
+        if (ordered.length != current.where(sameGroup).length) return;
+        var index = 0;
+        state = AsyncData([
+          for (final e in current) sameGroup(e) ? ordered[index++] : e,
+        ]);
+      } on InkError {
+        // 复原已落库，读失败只重载，不回滚。
+        if (_alive) ref.invalidateSelf();
+      }
     });
   }
 

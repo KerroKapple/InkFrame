@@ -415,7 +415,7 @@ polling ─success─► downloading ──► local_ready (node.status = succes
 - **DashScope 系 6 款**：共享基类 `DashScopeAsyncProviderBase` + 同一把 sk-xxx Key（SecureStorage 按 `provider.dashscope.api_key` 折叠存储，见 ARCHITECTURE.md §9.2）；提交必须带 `X-DashScope-Async: enable` 头；`task_status` 字面量见基类 `DashScopeTaskStatus`
 - **wanx-image / wanx-r2v / kling-v3-omni**：参考图超上限（1 / 3 / 4）客户端按 `capabilities.maxRefImages` 静默截断，最终裁决交给服务端；UI 侧输入区超限时显示「多余参考图将被忽略」警告
 - **wanx-i2v（wan2.7 契约）**：首末帧经 `input.media` 数组传递（`{type: first_frame|last_frame, url}`）；旧版 `img_url` / `last_frame_url` 已被服务端拒绝（`Field required: input.media`）。缺首帧在 `buildRequestBody` 阶段抛 `ProviderError(invalidParameter, extra.reason='missing_first_frame')` fail-fast，不发注定失败的请求
-- **首尾帧能力位的消费链**：`supportsFirstFrame/LastFrame` 由画布入边区 role 下拉门控（`NodeInputsSection`）+ 生成控制器建行事务前校验（不支持即抛 `InvalidGenerationConfigError('first/last_frame_unsupported')`）双层强制；provider 层不做静默降级翻译
+- **首尾帧能力位的消费链**：`supportsFirstFrame/LastFrame` 由画布入边区 role 下拉门控（`NodeInputsSection`）决定可选项。已有连线的口不被当前模型支持时不阻断：输入行标「此模型不使用」，生成时跳过并记 warn（ADR-0016，`canvas/util/canvas_inputs.dart`）
 
 ---
 

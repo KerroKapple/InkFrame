@@ -3,8 +3,9 @@ import 'package:inkframe/core/errors/ink_error.dart';
 
 void main() {
   group('InkErrorCode wire values', () {
-    test('17 codes match PRD §10.6 (+ providerInvalidResponse / modelRefusal / outputTruncated) wire format', () {
-      expect(InkErrorCode.values.length, 17);
+    test('18 codes have stable wire values', () {
+      expect(InkErrorCode.values.length, 18);
+      expect(InkErrorCode.unresolvedInput.wire, 'unresolved_input');
       expect(InkErrorCode.modelRefusal.wire, 'model_refusal');
       expect(InkErrorCode.outputTruncated.wire, 'output_truncated');
       expect(InkErrorCode.invalidKey.wire, 'invalid_key');
@@ -61,6 +62,8 @@ void main() {
                         ? const CancelledError.onExit()
                         : c == InkErrorCode.modelRefusal
                             ? const RefusalError()
+                            : c == InkErrorCode.unresolvedInput
+                            ? const UnresolvedInputError()
                             : c == InkErrorCode.unknown
                             ? const UnknownError(cause: 'boom')
                             : c == InkErrorCode.networkTimeout ||
@@ -85,6 +88,8 @@ void main() {
                         ? const CancelledError.onExit()
                         : c == InkErrorCode.modelRefusal
                             ? const RefusalError()
+                            : c == InkErrorCode.unresolvedInput
+                            ? const UnresolvedInputError()
                             : c == InkErrorCode.unknown
                             ? const UnknownError(cause: 'x')
                             : c == InkErrorCode.networkTimeout ||
@@ -120,6 +125,7 @@ void main() {
       // 传非 const extra map 阻断 prefer_const_constructors lint —— 同时确保
       // 构造器以 runtime 形式调用，body 行计入 coverage。
       final extra = <String, Object?>{'runtime': true};
+      expect(UnresolvedInputError(extra: extra).code, InkErrorCode.unresolvedInput);
       expect(DownloadError(extra: extra).code, InkErrorCode.downloadFailed);
       expect(LocalIOError(extra: extra).code, InkErrorCode.localIOError);
       expect(

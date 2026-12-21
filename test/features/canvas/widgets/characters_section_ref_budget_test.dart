@@ -7,14 +7,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/character_assets.dart';
+import 'package:inkframe/core/di/file_resolver.dart';
+import 'package:inkframe/core/di/providers.dart';
 import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/widgets/characters_section.dart';
+import 'package:inkframe/features/canvas/widgets/node_inputs_section.dart';
+import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
 import 'package:inkframe/l10n/generated/app_localizations.dart';
 
+import '../../../_harness/fake_canvas.dart' show StubFileResolver;
 import '../../../_harness/fake_character.dart';
 import '../../../_harness/fake_providers.dart';
 import '../../../_harness/fake_repositories.dart';
+import '../../../_harness/fake_toast_service.dart';
 import '../../../_harness/test_app.dart';
 
 const String _kCanvasId = 'cv-1';
@@ -97,18 +103,24 @@ void main() {
       tester,
       Scaffold(
         body: SingleChildScrollView(
-          child: CharactersSection(
-            targetNode: node,
-            selectedCaps: fakeVideoCapabilities(
-              id: 'kling-v3-omni',
-              maxRefImages: maxRefImages,
-              supportsFirstFrame: true,
-            ),
-            requireImageToImageMode: false,
+          child: Column(
+            children: [
+              NodeInputsSection(targetNode: node),
+              CharactersSection(targetNode: node, requireImageToImageMode: false),
+            ],
           ),
         ),
       ),
       overrides: [
+        toastServiceProvider.overrideWithValue(RecordingToastService()),
+        fileResolverServiceProvider.overrideWithValue(StubFileResolver()),
+        providerCapabilitiesListProvider.overrideWithValue([
+          fakeVideoCapabilities(
+            id: 'kling-v3-omni',
+            maxRefImages: maxRefImages,
+            supportsFirstFrame: true,
+          ),
+        ]),
         nodeRepositoryProvider.overrideWith((ref) async => nodeRepo),
         edgeRepositoryProvider.overrideWith((ref) async => edgeRepo),
         characterRepositoryProvider.overrideWith((ref) async => charRepo),
@@ -120,6 +132,41 @@ void main() {
     await tester.pumpAndSettle();
     return AppLocalizations.of(tester.element(find.byType(CharactersSection)));
   }
+
+  testWidgets('IN-2.7 计数与角色配额只算有成片的参考图，移除后同步更新', (tester) async {
+    seedCharacter('char-1', 'Hero', 2);
+    final node = await seedTarget(['char-1']);
+    for (final finished in [true, false]) {
+      final source = await nodeRepo.create(
+        canvasId: _kCanvasId,
+        type: 'image',
+        nodeRole: 'config',
+      );
+      if (finished) {
+        await nodeRepo.create(
+          canvasId: _kCanvasId,
+          type: 'image',
+          nodeRole: 'result',
+          sourceNodeId: source,
+          typeConfig: {'image_url': 'images/take.png'},
+        );
+      }
+      await edgeRepo.create(
+        canvasId: _kCanvasId,
+        sourceNodeId: source,
+        targetNodeId: node.id,
+        edgeType: 'data',
+      );
+    }
+    final l = await pump(tester, node, maxRefImages: 2);
+    expect(find.text(l.inspectorInputsLabelCounted(1, 2)), findsOneWidget);
+    expect(find.text(l.inspectorCharactersOverLimit(3, 2, 'Hero')), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.link_off).first);
+    await tester.pumpAndSettle();
+    expect(find.text(l.inspectorInputsLabelCounted(0, 2)), findsOneWidget);
+    expect(_overLimit, findsNothing);
+  });
 
   testWidgets('合计超限 → 角色区出现提示，并点名被丢的角色', (WidgetTester tester) async {
     seedCharacter('char-1', 'Hero', 2);

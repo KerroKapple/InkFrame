@@ -4,10 +4,12 @@
 //   - 有 reference data edge → task.mode == imageToVideo
 //   - duration_ms / camera 从 typeConfig 映射到 GenerationTask
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/constants/secure_storage_keys.dart';
+import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/interfaces/canvas_repository.dart';
 import 'package:inkframe/core/interfaces/edge_repository.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
@@ -81,7 +83,8 @@ class _FakeNodeRepo implements NodeRepository {
   }
 
   @override
-  Future<List<Map<String, Object?>>> listByCanvas(String canvasId) async => [];
+  Future<List<Map<String, Object?>>> listByCanvas(String canvasId) async =>
+      rows.values.where((r) => r['canvas_id'] == canvasId).toList();
   @override
   Future<List<Map<String, Object?>>> listOrphanResults(String canvasId) async =>
       [];
@@ -171,17 +174,18 @@ class _FakeHandle implements JobHandle {
   _FakeHandle(this._jobId, this._statuses, this._done);
   final String _jobId;
   final List<JobStatus> _statuses;
-  final JobStatus _done;
+  final Future<JobStatus> _done;
   @override
   String get jobId => _jobId;
   @override
   Stream<JobStatus> get status => Stream<JobStatus>.fromIterable(_statuses);
   @override
-  Future<JobStatus> get done => Future<JobStatus>.microtask(() => _done);
+  Future<JobStatus> get done => _done;
 }
 
 class _FakeJobQueue implements JobQueueService {
   JobStatus finalStatus = const JobStatus.success(remoteUrls: []);
+  Completer<JobStatus>? manualDone;
   GenerationTask? lastTask;
   @override
   Future<void> init() async {}
@@ -191,7 +195,7 @@ class _FakeJobQueue implements JobQueueService {
     return _FakeHandle(
       task.jobId,
       const [JobStatus.inProgress(progress: 0.4)],
-      finalStatus,
+      manualDone?.future ?? Future<JobStatus>.microtask(() => finalStatus),
     );
   }
   @override
@@ -352,7 +356,9 @@ void main() {
     secure = _FakeSecure();
     queue = _FakeJobQueue();
     registry = CachingProviderRegistry({
-      providerId: () => throw UnimplementedError('not called in tests'),
+      providerId: () => FakeProvider(
+        capabilities: fakeVideoCapabilities(id: providerId, maxRefImages: 3),
+      ),
     });
     canvasRepo = _FakeCanvasRepo();
     laneRepo = _FakeLaneRepo();
@@ -591,7 +597,6 @@ void main() {
 
   test('video config + 无 data edge → resultNode.type=video + mode=textToVideo',
       () async {
-    // P3：运镜参数门控要读能力位（默认 registry 是「不该被调」的炸弹）。
     registry = CachingProviderRegistry({
       providerId: () => FakeProvider(capabilities: fakeVideoCapabilities(id: providerId)),
     });
@@ -690,6 +695,92 @@ void main() {
     });
   }
 
+  List<Object?> snapshotSources() {
+    final result = nodes.rows[nodes.creates.single['id']]!;
+    final config = result['type_config']! as Map<String, Object?>;
+    return (config['gen_inputs']! as Map<String, Object?>)['sources']! as List<Object?>;
+  }
+
+  void seedTake(int number) {
+    final id = 'take$number';
+    seedRefImageNode(id: id, imageUrl: 'images/$id.png');
+    nodes.rows[id]!
+      ..['source_node_id'] = 'A'
+      ..['created_at'] = DateTime.utc(2026, 1, number);
+  }
+
+  group('首尾帧解析', () {
+    late String cfg;
+
+    setUp(() async {
+      useVideoProvider(first: true, last: true);
+      cfg = await seedVideoConfigNode();
+      await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+      nodes.rows['A'] = {
+        'id': 'A',
+        'canvas_id': 'cvx',
+        'type': 'image',
+        'node_role': 'config',
+      };
+    });
+
+    test('IN-2.1 IN-2.6 IN-3.1 首帧跟随最新图，提交后新图不改变请求和快照', () async {
+      seedTake(2);
+      seedTake(1);
+      seedDataEdge(sourceId: 'A', targetId: cfg, role: 'first_frame');
+      final done = Completer<JobStatus>();
+      queue.manualDone = done;
+
+      await buildCtrl().submitFromConfigNode(cfg);
+      seedTake(3);
+      done.complete(const JobStatus.success(remoteUrls: []));
+      await pumpEventQueue();
+
+      final task = queue.lastTask!;
+      expect(task.mode, GenerationMode.imageToVideo);
+      expect(task.firstFramePath, '/fake/proj-1/cvx/images/take2.png');
+      expect(jobs.creates.single['parameters'], containsPair('first_frame_path', task.firstFramePath));
+      expect(snapshotSources(), [
+        {
+          'role': 'first_frame',
+          'source_node_id': 'A',
+          'resolved_result_id': 'take2',
+          'resolved_path': 'canvases/cvx/images/take2.png',
+        },
+      ]);
+    });
+
+    for (final pinned in [true, false]) {
+      test(pinned ? 'IN-2.2 配置取固定图' : 'IN-2.5 产物不跟随新图', () async {
+        seedTake(1);
+        seedTake(2);
+        if (pinned) nodes.rows['A']!['type_config'] = {'pinned_result_id': 'take1'};
+        final source = pinned ? 'A' : 'take1';
+        seedDataEdge(sourceId: source, targetId: cfg, role: 'first_frame');
+
+        await buildCtrl().submitFromConfigNode(cfg);
+
+        expect(queue.lastTask!.firstFramePath, endsWith('images/take1.png'));
+        expect(snapshotSources().single, containsPair('source_node_id', source));
+        expect(snapshotSources().single, containsPair('resolved_result_id', 'take1'));
+      });
+    }
+
+    for (final role in ['first_frame', 'last_frame']) {
+      test('IN-2.3 $role 没有成片时不提交', () async {
+        seedDataEdge(sourceId: 'A', targetId: cfg, role: role);
+
+        await expectLater(
+          buildCtrl().submitFromConfigNode(cfg),
+          throwsA(isA<InkError>().having((e) => e.code, 'code', InkErrorCode.unresolvedInput)),
+        );
+        expect(nodes.creates, isEmpty);
+        expect(jobs.creates, isEmpty);
+        expect(queue.lastTask, isNull);
+      });
+    }
+  });
+
   test('video config + first_frame data edge → mode=imageToVideo', () async {
     useVideoProvider(first: true);
     final cfg = await seedVideoConfigNode();
@@ -760,49 +851,27 @@ void main() {
     );
   });
 
-  test('provider 不支持首帧 + first_frame 边 → InvalidGenerationConfigError，无副作用', () async {
-    useVideoProvider(); // supportsFirstFrame: false
-    final cfg = await seedVideoConfigNode();
-    await secure.store(
-      SecureStorageKeys.providerApiKey(providerId),
-      'sk-test',
-    );
-    seedRefImageNode(id: 'ff', imageUrl: 'images/first.png');
-    seedDataEdge(sourceId: 'ff', targetId: cfg, role: 'first_frame');
+  for (final role in ['first_frame', 'last_frame', 'reference']) {
+    test('不支持 $role 时忽略该图，不影响模式和快照', () async {
+      useVideoProvider();
+      final cfg = await seedVideoConfigNode();
+      await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+      seedRefImageNode(id: 'img', imageUrl: 'images/unused.png');
+      seedDataEdge(sourceId: 'img', targetId: cfg, role: role);
+      final logger = RecordingLogger();
 
-    await expectLater(
-      buildCtrl().submitFromConfigNode(cfg),
-      throwsA(isA<InvalidGenerationConfigError>().having(
-        (e) => e.reason,
-        'reason',
-        'first_frame_unsupported',
-      )),
-    );
-    // fail-fast：不留半行（result 节点 / job 都不建）。
-    expect(nodes.creates, isEmpty);
-    expect(jobs.creates, isEmpty);
-  });
+      await buildCtrl(logger: logger).submitFromConfigNode(cfg);
 
-  test('provider 不支持尾帧 + last_frame 边 → InvalidGenerationConfigError（不静默丢）', () async {
-    useVideoProvider(first: true); // supportsLastFrame: false
-    final cfg = await seedVideoConfigNode();
-    await secure.store(
-      SecureStorageKeys.providerApiKey(providerId),
-      'sk-test',
-    );
-    seedRefImageNode(id: 'lf', imageUrl: 'images/last.png');
-    seedDataEdge(sourceId: 'lf', targetId: cfg, role: 'last_frame');
-
-    await expectLater(
-      buildCtrl().submitFromConfigNode(cfg),
-      throwsA(isA<InvalidGenerationConfigError>().having(
-        (e) => e.reason,
-        'reason',
-        'last_frame_unsupported',
-      )),
-    );
-    expect(jobs.creates, isEmpty);
-  });
+      final task = queue.lastTask!;
+      expect(task.mode, GenerationMode.textToVideo);
+      expect(task.firstFramePath, isNull);
+      expect(task.lastFramePath, isNull);
+      expect(task.refImagePaths, isEmpty);
+      expect(snapshotSources(), isEmpty);
+      final warn = logger.byModule('generation.inputs').single;
+      expect(warn.extra, {'source_node_id': 'img', 'role': role, 'provider_id': providerId});
+    });
+  }
 
   test('首尾帧全支持 + 双边 → firstFramePath/lastFramePath 都注入', () async {
     useVideoProvider(first: true, last: true);

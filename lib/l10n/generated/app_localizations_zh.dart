@@ -27,6 +27,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorInvalidParameter => '服务商拒绝了部分生成设置，请调整分辨率、宽高比或时长后重试。';
 
   @override
+  String get errorUnresolvedInput => '请先在上游节点生成图片，或移除这条连线。';
+
+  @override
   String get errorNetworkTimeout => '网络超时，请稍后重试。';
 
   @override
@@ -653,6 +656,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get inspectorInputsEmpty => '无输入连线';
+
+  @override
+  String get inspectorInputNoImage => '上游还没有成片';
+
+  @override
+  String get inspectorInputVideo => '上游是视频';
+
+  @override
+  String get inspectorInputDeleted => '来源已删除';
+
+  @override
+  String get inspectorInputUnused => '此模型不使用';
 
   @override
   String get inspectorRoleReference => '参考帧';

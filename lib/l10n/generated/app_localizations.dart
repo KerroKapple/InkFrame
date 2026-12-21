@@ -134,6 +134,12 @@ abstract class AppLocalizations {
   /// **'The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.'**
   String get errorInvalidParameter;
 
+  /// No description provided for @errorUnresolvedInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate an image on the connected node or remove the connection.'**
+  String get errorUnresolvedInput;
+
   /// No description provided for @errorNetworkTimeout.
   ///
   /// In en, this message translates to:
@@ -1273,6 +1279,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No input connections'**
   String get inspectorInputsEmpty;
+
+  /// No description provided for @inspectorInputNoImage.
+  ///
+  /// In en, this message translates to:
+  /// **'No finished image yet'**
+  String get inspectorInputNoImage;
+
+  /// No description provided for @inspectorInputVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Source is a video'**
+  String get inspectorInputVideo;
+
+  /// No description provided for @inspectorInputDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Source deleted'**
+  String get inspectorInputDeleted;
+
+  /// No description provided for @inspectorInputUnused.
+  ///
+  /// In en, this message translates to:
+  /// **'Not used by this model'**
+  String get inspectorInputUnused;
 
   /// No description provided for @inspectorRoleReference.
   ///

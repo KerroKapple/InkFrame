@@ -59,6 +59,7 @@ String _l10nByMessageKey(AppLocalizations l, String messageKey) {
     'errorInsufficientBalance' => l.errorInsufficientBalance,
     'errorContentPolicy' => l.errorContentPolicy,
     'errorInvalidParameter' => l.errorInvalidParameter,
+    'errorUnresolvedInput' => l.errorUnresolvedInput,
     'errorNetworkTimeout' => l.errorNetworkTimeout,
     'errorNetworkOffline' => l.errorNetworkOffline,
     'errorProviderServer' => l.errorProviderServer,
