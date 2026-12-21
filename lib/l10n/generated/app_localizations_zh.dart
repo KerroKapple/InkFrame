@@ -147,6 +147,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inspectorResultPlay => '播放';
 
   @override
+  String inspectorResultFrom(String name) {
+    return '来自 $name';
+  }
+
+  @override
+  String inspectorResultDeleted(String source) {
+    return '$source（已删除）';
+  }
+
+  @override
+  String inspectorResultImageChanged(String source) {
+    return '$source（图片已更换）';
+  }
+
+  @override
   String get inspectorSeedHint => '随机';
 
   @override

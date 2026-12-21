@@ -6,8 +6,19 @@
 //   InspectorToggleRow 26×14 胶囊开关（开 accent / 关 controlStrong）+ 右侧说明
 import 'package:flutter/material.dart';
 
+import '../../../l10n/generated/app_localizations.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/tokens.dart';
+import '../models/canvas_edge.dart';
+
+String inspectorRoleLabel(AppLocalizations l, EdgeRole role) => switch (role) {
+  EdgeRole.reference => l.inspectorRoleReference,
+  EdgeRole.firstFrame => l.inspectorRoleFirstFrame,
+  EdgeRole.lastFrame => l.inspectorRoleLastFrame,
+};
+
+String inspectorTakeLabel(AppLocalizations l, String name, int? number) =>
+    number == null ? l.leftRailAssetFinal(name) : l.leftRailAssetTake(name, number);
 
 class InspectorGroup extends StatelessWidget {
   const InspectorGroup({super.key, required this.title, required this.children});

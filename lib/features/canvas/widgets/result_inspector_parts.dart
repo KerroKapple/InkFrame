@@ -29,6 +29,7 @@ import '../models/canvas_node.dart';
 import '../providers/canvas_nodes_controller.dart';
 import '../providers/current_take_controller.dart';
 import '../util/camera_labels.dart';
+import '../util/result_input_sources.dart';
 import '../util/result_params.dart';
 import '../util/take_status.dart';
 import 'image_config_inspector.dart' show aspectRatioLabel;
@@ -46,11 +47,11 @@ abstract final class ResultInspectorKeys {
   static const Key setCurrent = Key('inspector.result.setCurrent');
 }
 
-/// 某个画布此刻的节点表；没有 canvasId 就是空表（不读仓储）。
-List<CanvasNode> _canvasNodesOf(WidgetRef ref, CanvasNode node) {
+/// 节点表未就绪时不能把快照里的产物判为已删除。
+List<CanvasNode>? _canvasNodesOf(WidgetRef ref, CanvasNode node) {
   final String? canvasId = node.canvasId;
-  if (canvasId == null) return const <CanvasNode>[];
-  return ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull ?? const <CanvasNode>[];
+  if (canvasId == null) return null;
+  return ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull;
 }
 
 /// 16:9 预览框。[onTap] 非空时整框可点（可聚焦、回车同效），[semanticLabel] 是它的无障碍标签。
@@ -160,7 +161,7 @@ class ResultFileImage extends ConsumerWidget {
   }
 }
 
-/// 「生成参数」组：供应商 / 分辨率 / 画幅 / 尺寸 / 时长 / 运镜 / 镜头语言 / 种子 / 提示词，有哪项画哪项；
+/// 「生成参数」组：供应商 / 分辨率 / 画幅 / 尺寸 / 时长 / 运镜 / 镜头语言 / 种子 / 输入图 / 提示词，有哪项画哪项；
 /// 一项都没有就不占位。
 class ResultParamsGroup extends ConsumerWidget {
   const ResultParamsGroup({super.key, required this.node});
@@ -172,7 +173,8 @@ class ResultParamsGroup extends ConsumerWidget {
     final l = context.l10n;
     final c = context.inkColors;
     final t = context.inkTypography;
-    final CanvasNode? source = resultSourceNode(node, _canvasNodesOf(ref, node));
+    final nodes = _canvasNodesOf(ref, node);
+    final CanvasNode? source = resultSourceNode(node, nodes ?? const []);
     final ResultParams p = resultParamsOf(node, source);
     final Map<String, String> providerNames = ref.watch(providerDisplayNamesProvider);
     final String shotLanguage = p.shotLanguage.isEmpty ? '' : shotLanguageSummary(context, p.shotLanguage);
@@ -207,6 +209,9 @@ class ResultParamsGroup extends ConsumerWidget {
         InspectorRow(label: l.galleryParamShotLanguage, child: InspectorValue(shotLanguage)),
       if (p.seed != null)
         InspectorRow(label: l.inspectorSeedLabel, child: InspectorValue('${p.seed}', mono: true)),
+      if (nodes != null)
+        for (final input in resultInputSources(node, nodes))
+          _inputRow(context, ref, input),
       if (prompt != null)
         InspectorRow(
           label: l.inspectorPromptLabel,
@@ -225,6 +230,36 @@ class ResultParamsGroup extends ConsumerWidget {
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
     return InspectorGroup(key: ResultInspectorKeys.params, title: l.galleryGroupParams, children: rows);
+  }
+
+  Widget _inputRow(BuildContext context, WidgetRef ref, ResultInputSource input) {
+    final l = context.l10n;
+    final role = inspectorRoleLabel(l, input.role);
+    final target = input.target;
+    final name = l.inspectorResultFrom(input.name);
+    final take = target == null
+        ? l.inspectorResultDeleted(name)
+        : inspectorTakeLabel(l, name, input.takeNumber);
+    final label = input.imageChanged ? l.inspectorResultImageChanged(take) : take;
+    final row = InspectorRow(
+      label: role,
+      height: null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: InkSpacing.xs),
+        child: Text(
+          label,
+          style: context.inkTypography.body.copyWith(
+            color: target == null ? context.inkColors.fg2 : context.inkColors.accent,
+          ),
+        ),
+      ),
+    );
+    if (target == null) return row;
+    return InkActivatable(
+      onTap: () => focusNodeOnCanvas(ref, canvasId: node.canvasId!, node: target),
+      semanticLabel: '$role $label',
+      builder: (context, hovered, focused) => row,
+    );
   }
 }
 
@@ -245,7 +280,7 @@ class ResultActions extends ConsumerWidget {
     final String? canvasId = node.canvasId;
     if (canvasId == null) return const SizedBox.shrink();
     final l = context.l10n;
-    final List<CanvasNode> nodes = _canvasNodesOf(ref, node);
+    final List<CanvasNode> nodes = _canvasNodesOf(ref, node) ?? const [];
     final CanvasNode? source = resultSourceNode(node, nodes);
     final Set<String> self = <String>{node.id};
     final bool inSequence =

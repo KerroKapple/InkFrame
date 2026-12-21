@@ -142,12 +142,6 @@ class _InputRow extends ConsumerWidget {
   final List<EdgeRole> roleOptions;
   final String? thumbPath;
 
-  String _roleLabel(BuildContext context, EdgeRole role) => switch (role) {
-    EdgeRole.reference => context.l10n.inspectorRoleReference,
-    EdgeRole.firstFrame => context.l10n.inspectorRoleFirstFrame,
-    EdgeRole.lastFrame => context.l10n.inspectorRoleLastFrame,
-  };
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.inkColors;
@@ -158,11 +152,8 @@ class _InputRow extends ConsumerWidget {
     final source = row.source;
     final name = source != null && source.label.isNotEmpty ? source.label : edge.sourceNodeId;
     final input = row.resolution;
-    final number = row.takeNumber;
     final l = context.l10n;
-    final label = input is ResolvedImage
-        ? (number == null ? l.leftRailAssetFinal(name) : l.leftRailAssetTake(name, number))
-        : name;
+    final label = input is ResolvedImage ? inspectorTakeLabel(l, name, row.takeNumber) : name;
 
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: InkSpacing.s26),
@@ -180,7 +171,7 @@ class _InputRow extends ConsumerWidget {
                 value: edge.role,
                 items: [
                   for (final r in roleOptions)
-                    DropdownMenuItem(value: r, child: Text(_roleLabel(context, r))),
+                    DropdownMenuItem(value: r, child: Text(inspectorRoleLabel(l, r))),
                 ],
                 onChanged: (v) {
                   if (v == null || v == edge.role) return;
