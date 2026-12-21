@@ -542,7 +542,7 @@ gh release create v0.1.0 \
 
 - **触发**：push 到 `main`（post-merge 闸门）+ `workflow_dispatch`（手动）。不在每个 PR 跑，
   控 mac/win runner 成本（见 `ci.yml` 头注「macOS/Windows 烟测放到 release 流水线」的成本决策）。
-- **job**：`macos`（macos-14）+ `windows`（windows-latest），各跑
+- **job**：`macos`（macos-15）+ `windows`（windows-latest），各跑
   `flutter pub get → analyze → test --exclude-tags "pg || golden" → flutter build <平台> --release → boot 烟测`。
 - **无 secret**：PG 二进制与签名都不在烟测路径（嵌入式 PG 不在启动关键路径，见 `lib/main.dart`）。fork PR 可直接跑。
 - **排除两类锁定 canonical 平台的用例**：`pg`（@Tags(['pg'])，需 postgres 服务容器，仅 Linux runner 可用，
@@ -556,7 +556,7 @@ gh release create v0.1.0 \
 
 - **触发**：push tag `v*`（由 `scripts/release-tag.sh` 打 tag 后自动触发）+ `workflow_dispatch`（演练）。
 - **job**：
-  - `build-macos`（macos-14，arm64）/ `build-windows`（windows-latest）：
+  - `build-macos`（macos-15，arm64）/ `build-windows`（windows-latest）：
     `fetch PG（无条件：默认 upstream 直拉，vars.PG_ARTIFACT_BASE_URL 配置时切对象存储）→ pub get → analyze → test --exclude-tags pg →`
     `flutter build → zip unsigned 产物（无条件上传）→ 签名/公证（缺凭据自跳过）→ 打包（best-effort）→ upload-artifact`
   - `publish`（ubuntu，仅真实 tag）：download artifacts → `softprops/action-gh-release@v2` 幂等附加资产

@@ -57,12 +57,12 @@ if [[ "${SKIP_TEST:-0}" != "1" ]]; then
   echo "[test] $FLUTTER test --coverage（可能 20 分钟+）"
   "$FLUTTER" test --coverage || TEST_RC=$?
   if [[ "$TEST_RC" != "0" ]]; then
-    echo "[test] 有用例失败（rc=$TEST_RC）——仍继续算覆盖率；脚本最终会非零退出。" >&2
+    echo "[test] 有用例失败（rc=${TEST_RC}）——仍继续算覆盖率；脚本最终会非零退出。" >&2
   fi
 fi
 
 if [[ ! -f "$LCOV" ]]; then
-  echo "FATAL: 找不到 $LCOV。" >&2
+  echo "FATAL: 找不到 ${LCOV}。" >&2
   exit 2
 fi
 
@@ -128,7 +128,7 @@ if [[ "$GATE_RC" != "0" ]]; then
   exit "$GATE_RC"
 fi
 if [[ "$TEST_RC" != "0" ]]; then
-  echo "[result] 覆盖率门禁通过，但有测试失败（rc=$TEST_RC）——脚本非零退出。" >&2
+  echo "[result] 覆盖率门禁通过，但有测试失败（rc=${TEST_RC}）——脚本非零退出。" >&2
   exit "$TEST_RC"
 fi
 exit 0
