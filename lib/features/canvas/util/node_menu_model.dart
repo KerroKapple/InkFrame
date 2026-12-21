@@ -44,11 +44,10 @@ enum NodeMenuAction {
 Set<String> nodeMenuTargets(Set<String> selection, String nodeId) =>
     selection.contains(nodeId) ? selection : <String>{nodeId};
 
-/// 能生成的节点：image / video 的配置节点，且提示词去首尾空白后不空——提示词条「生成」可点的同一个判据。
+/// 只选目标，提示词要连同尚未落库的编辑一起检查。
 bool isGenerableNode(CanvasNode node) =>
     node.role == NodeRole.config &&
-    (node.type == CanvasNodeType.image || node.type == CanvasNodeType.video) &&
-    (node.promptText?.trim().isNotEmpty ?? false);
+    (node.type == CanvasNodeType.image || node.type == CanvasNodeType.video);
 
 /// 「生成」作用在谁身上：[targets] 恰好一张且能生成 ⇒ 那一张；否则 null。
 /// 画布的 Ctrl+↵ / ⌘↵（目标 = 选中集）与节点菜单的「生成」共用；在不在忙另看提交状态。

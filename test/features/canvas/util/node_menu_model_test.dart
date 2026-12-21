@@ -1,7 +1,7 @@
 // 节点右键菜单的判据（node_menu_model.dart）：目标集、各项的可用条件、泳道子菜单的打勾与「移出泳道」、
 // 加入 / 移出泳道时的位置换算。
 //
-// 变异对照：拿掉 isGenerableNode 的任一条（配置节点 / image·video / 提示词不空）、generationTarget 的「恰好一张」、
+// 变异对照：拿掉 isGenerableNode 的任一条（配置节点 / image·video）、generationTarget 的「恰好一张」、
 // duplicateSources 的「只要配置节点」、characterSource 的「带图的产物」，对应用例当场红。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
@@ -77,10 +77,10 @@ void main() {
       expect(isGenerableNode(_config('v', type: CanvasNodeType.video)), isTrue);
     });
 
-    test('提示词空 / 只有空白 / 没有 ⇒ 不能', () {
-      expect(isGenerableNode(_config('i', prompt: '')), isFalse);
-      expect(isGenerableNode(_config('i', prompt: '   ')), isFalse);
-      expect(isGenerableNode(_config('i', prompt: null)), isFalse);
+    test('提示词由生成时的实时判据检查', () {
+      expect(isGenerableNode(_config('i', prompt: '')), isTrue);
+      expect(isGenerableNode(_config('i', prompt: '   ')), isTrue);
+      expect(isGenerableNode(_config('i', prompt: null)), isTrue);
     });
 
     test('文本 / 镜头配置节点、产物节点 ⇒ 不能', () {
@@ -105,7 +105,7 @@ void main() {
       final CanvasNode i = _config('i');
       expect(generationTarget(<CanvasNode>[i]), i);
       expect(generationTarget(<CanvasNode>[i, _config('j')]), isNull);
-      expect(generationTarget(<CanvasNode>[_config('i', prompt: '')]), isNull);
+      expect(generationTarget(<CanvasNode>[_config('i', prompt: '')]), isNotNull);
       expect(generationTarget(const <CanvasNode>[]), isNull);
     });
   });

@@ -23,6 +23,7 @@ import '../../generation/services/node_cost.dart';
 import '../models/canvas_node.dart';
 import '../providers/inspector_pending_config.dart';
 import '../providers/inspector_submit_controller.dart';
+import '../providers/node_inputs.dart';
 import '../util/camera_labels.dart';
 import '../util/generate_gate.dart';
 import 'characters_section.dart';
@@ -41,8 +42,6 @@ class VideoConfigInspector extends ConsumerStatefulWidget {
 }
 
 class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
-  String? _providerId;
-  int? _durationSec;
   CameraMovement? _camera;
   ShotLanguage _lang = ShotLanguage.empty;
 
@@ -52,7 +51,6 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
   @override
   void initState() {
     super.initState();
-    final caps = _videoCaps();
     // 已存 + 本控制器还挂着的本地补丁（写失败等重试时控制器保活、补丁还在）：切走再切回来，初值与提示词条
     // 估价用的是同一份配置（W2 验收 #5）。
     final Map<String, Object?> tc = <String, Object?>{
@@ -60,50 +58,19 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
       ...ref.read(inspectorPendingConfigProvider(widget.node.id)),
     };
 
-    // 默认值链：节点已存 > 上次使用（须仍在能力列表）> first——与提示词条判「生成」可不可点
-    // 同一条链（util/generate_gate.dart）。
-    _providerId = resolveConfigProviderId(
-      savedProviderId: tc['provider_id'] as String?,
-      lastUsedProviderId:
-          ref.read(preferencesServiceProvider).current.lastVideoProviderId,
-      candidates: caps,
-    );
-    final selected = _selectedCaps(caps);
-    // 钳制到当前 provider 支持集，避免 DropdownButton "value 不在 items" 断言：
-    // 持久化的旧值若不被当前 provider 支持，退回 first / null。
-    final supportedDur = selected?.supportedDurations ?? const <int>[];
-    final savedDurMs = tc['duration_ms'];
-    final savedDurSec = savedDurMs is int ? savedDurMs ~/ 1000 : null;
-    _durationSec = (savedDurSec != null && supportedDur.contains(savedDurSec))
-        ? savedDurSec
-        : (supportedDur.isNotEmpty ? supportedDur.first : null);
-
     // P3：运镜不再钳到 provider 的 supportedCameras——它是导演意图，落库 + 注入提示词；
     // 是否作为参数下发由 GenerationController 按能力位决定。
     _camera = parseCameraMovement(tc['camera']);
     _lang = ShotLanguage.fromTypeConfig(tc);
   }
 
-  List<ProviderCapabilities> _videoCaps() => configProviderCandidates(
-        CanvasNodeType.video,
-        ref.read(providerCapabilitiesListProvider),
-      );
-
-  ProviderCapabilities? _selectedCaps(List<ProviderCapabilities> all) {
-    if (_providerId == null || all.isEmpty) return null;
-    return all.firstWhere(
-      (c) => c.providerId == _providerId,
-      orElse: () => all.first,
-    );
-  }
-
-  void _submit() {
+  void _submit(String? providerId, int? durationSec) {
     final prompt = ref.read(inspectorPromptProvider(widget.node)).trim();
-    if (prompt.isEmpty || _providerId == null) return;
+    if (prompt.isEmpty || providerId == null) return;
     _submitCtrl.submit(<String, Object?>{
       'prompt': prompt,
-      'provider_id': _providerId,
-      if (_durationSec != null) 'duration_ms': _durationSec! * 1000,
+      'provider_id': providerId,
+      if (durationSec != null) 'duration_ms': durationSec * 1000,
       if (_camera != null) 'camera': _camera!.name,
       ..._lang.toTypeConfigPatch(),
     });
@@ -118,8 +85,18 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
   @override
   Widget build(BuildContext context) {
     final prompt = ref.watch(inspectorPromptProvider(widget.node));
-    final caps = _videoCaps();
-    final selected = _selectedCaps(caps);
+    final all = ref.watch(providerCapabilitiesListProvider);
+    final caps = configProviderCandidates(CanvasNodeType.video, all);
+    final inputs = ref.watch(nodeInputsProvider(widget.node));
+    final providerId = inputs.providerId;
+    final selected = inputs.caps;
+    // 连线改变默认模型时，片长也要落在新模型的可选范围内。
+    final durations = selected?.supportedDurations ?? const <int>[];
+    final savedMs = ref.watch(inspectorPendingConfigProvider(widget.node.id).select(
+      (patch) => patch['duration_ms'] ?? widget.node.durationMs,
+    ));
+    final savedSec = savedMs is int ? savedMs ~/ 1000 : null;
+    final durationSec = durations.contains(savedSec) ? savedSec : durations.firstOrNull;
     final l = context.l10n;
     final submitState = ref.watch(
       inspectorSubmitControllerProvider(widget.node.id),
@@ -131,13 +108,11 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
     // 本面板没有分辨率控件：720p 只在 type_config 里本来就存了时才出现，否则按 1080p。
     final NodeCostEstimate? cost = estimateNodeCost(
       node: widget.node,
-      capabilities: ref.read(providerCapabilitiesListProvider),
-      lastUsedProviderId:
-          ref.read(preferencesServiceProvider).current.lastVideoProviderId,
+      capabilities: all,
       pending: <String, Object?>{
         'prompt': prompt,
-        'provider_id': _providerId,
-        if (_durationSec != null) 'duration_ms': _durationSec! * 1000,
+        'provider_id': providerId,
+        if (durationSec != null) 'duration_ms': durationSec * 1000,
       },
     );
 
@@ -150,7 +125,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
             InspectorRow(
               label: l.inspectorProviderLabel,
               child: InspectorDropdown<String>(
-                value: _providerId,
+                value: providerId,
                 items: [
                   for (final c in caps)
                     DropdownMenuItem(
@@ -167,10 +142,6 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
                             ? next.supportedDurations.first
                             : null;
                         // 换 provider 不动运镜（导演意图与 provider 无关，P3）。
-                        setState(() {
-                          _providerId = v;
-                          _durationSec = newDuration;
-                        });
                         _submitCtrl.saveConfig(<String, Object?>{
                           'provider_id': v,
                           if (newDuration != null)
@@ -186,7 +157,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
             InspectorRow(
               label: l.inspectorVideoDurationLabel,
               child: InspectorDropdown<int>(
-                value: _durationSec,
+                value: durationSec,
                 items: [
                   if (selected != null)
                     for (final d in selected.supportedDurations)
@@ -199,7 +170,6 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
                     ? null
                     : (v) {
                         if (v == null) return;
-                        setState(() => _durationSec = v);
                         _submitCtrl.saveConfig(<String, Object?>{
                           'duration_ms': v * 1000,
                         });
@@ -331,13 +301,11 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
         Padding(
           padding: const EdgeInsets.all(InkSpacing.s12),
           child: InspectorStatusBinding(
-            nodeId: widget.node.id,
-            providerId: _providerId,
+            node: widget.node,
+            providerId: providerId,
             promptEmpty: prompt.trim().isEmpty,
             generateLabel: l.inspectorVideoGenerate,
-            disabledEmptyPromptText: l.inspectorVideoGenerateDisabledEmptyPrompt,
-            disabledNoKeyText: l.inspectorVideoGenerateDisabledNoKey,
-            onSubmit: _submit,
+            onSubmit: () => _submit(providerId, durationSec),
             costEstimate: cost,
           ),
         ),

@@ -458,9 +458,9 @@ final List<AppAction> kAppActions = <AppAction>[
               ? _selectOneConfig
               : null,
     ),
-    run: _withCanvas((AppActionContext c, String canvasId) {
+    run: _withCanvas((AppActionContext c, String canvasId) async {
       final CanvasNode? target = generationTarget(_selectedNodes(c, canvasId));
-      if (target != null) generateNode(c.ref, nodeId: target.id);
+      if (target != null) await generateNode(c.context, c.ref, target);
     }),
   ),
   // 存为角色：恰好选中一张带图的产物（characterSource），且外壳有项目（角色是项目级的）。

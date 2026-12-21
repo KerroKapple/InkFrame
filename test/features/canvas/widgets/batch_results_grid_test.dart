@@ -15,13 +15,20 @@ import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/core/interfaces/job_queue_service.dart';
 import 'package:inkframe/core/interfaces/node_repository.dart';
+import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
 import 'package:inkframe/features/canvas/widgets/batch_compare_overlay.dart';
 import 'package:inkframe/features/canvas/widgets/batch_results_grid.dart';
 import 'package:inkframe/features/canvas/widgets/image_result_inspector.dart';
 import 'package:inkframe/features/generation/generation_controller.dart';
+import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
+import 'package:inkframe/l10n/l10n_x.dart';
 
 import '../../../_harness/fake_batch_result.dart';
+import '../../../_harness/fake_canvas.dart';
+import '../../../_harness/fake_toast_service.dart';
 import '../../../_harness/fake_repositories.dart' show InMemoryEdgeRepository;
 import '../../../_harness/fake_unit_of_work.dart';
 import '../../../_harness/test_app.dart';
@@ -219,6 +226,49 @@ void main() {
     role: NodeRole.result,
     sourceNodeId: 's1',
   );
+
+  for (final label in ['Rerun', 'Rerun failed slots', 'Rerun this slot', '⎘']) {
+    testWidgets('IN-2.4 $label 参考图不可用时不重跑，只出一张说明卡', (tester) async {
+      final toast = RecordingToastService();
+      final grid = label == 'Rerun' || label == 'Rerun failed slots';
+      await pumpInkApp(
+        tester,
+        Scaffold(
+          body: grid
+              ? const BatchResultsGrid(resultNode: resultNode)
+              : const Center(child: BatchCompareOverlay(resultNode: resultNode)),
+        ),
+        surfaceSize: Size(grid ? 400 : 1400, 900),
+        overrides: [
+          ...overridesFor([row(status: 'error', errorCode: 'download_failed', seed: 42)]),
+          toastServiceProvider.overrideWithValue(toast),
+          canvasNodesControllerProvider.overrideWith(() => FakeNodesController(const [
+            CanvasNode(
+              id: 's1',
+              canvasId: 'c1',
+              type: CanvasNodeType.image,
+              label: 'Shot',
+              typeConfig: {'prompt': 'cat', 'provider_id': 'wanx-image'},
+            ),
+          ])),
+          canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController(const [
+            CanvasEdge(
+              id: 'e',
+              canvasId: 'c1',
+              sourceNodeId: 'missing',
+              targetNodeId: 's1',
+              edgeType: EdgeType.data,
+            ),
+          ])),
+        ],
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(_gen.submitted, isEmpty);
+      expect(toast.titles, [tester.element(find.text(label)).l10n.errorUnresolvedInput]);
+    });
+  }
 
   late Directory pngDir;
   setUpAll(() {

@@ -10,7 +10,6 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:inkframe/core/constants/default_providers.dart';
 import 'package:inkframe/core/constants/secure_storage_keys.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
 import 'dart:io';
@@ -845,17 +844,22 @@ void main() {
     },
   );
 
-  test('未指定 provider_id → 默认走 kDefaultImageProviderId', () async {
-    final cfg = await seedConfigNode(); // typeConfig 不含 provider_id
+  test('图像节点未存模型时用候选第一项', () async {
+    const first = 'other-image';
+    registry = CachingProviderRegistry({
+      first: () => FakeProvider(capabilities: fakeImageCapabilities(id: first)),
+      providerId: () => FakeProvider(capabilities: fakeImageCapabilities(id: providerId)),
+    });
+    final cfg = await seedConfigNode();
     await secure.store(
-      SecureStorageKeys.providerApiKey(kDefaultImageProviderId),
+      SecureStorageKeys.providerApiKey(first),
       'sk-test',
     );
 
     await buildCtrl().submitFromConfigNode(cfg);
 
-    expect(jobs.creates.first['provider_id'], kDefaultImageProviderId);
-    expect(queue.lastTask?.providerId, kDefaultImageProviderId);
+    expect(jobs.creates.first['provider_id'], first);
+    expect(queue.lastTask?.providerId, first);
   });
 
   test('config 节点不存在 → InvalidGenerationConfigError', () async {

@@ -33,12 +33,14 @@ import 'package:inkframe/features/canvas/providers/canvas_lanes_controller.dart'
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_selection_controller.dart';
 import 'package:inkframe/features/command_palette/palette_activators.dart';
+import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
 import 'package:inkframe/features/settings/util/shortcut_catalog.dart';
 import 'package:inkframe/features/shell/models/shell_state.dart';
 import 'package:inkframe/features/shell/providers/shell_controller.dart';
 import 'package:inkframe/l10n/generated/app_localizations.dart';
 
 import '../../_harness/fake_canvas.dart';
+import '../../_harness/fake_toast_service.dart';
 import '../../_harness/test_app.dart';
 
 const String _canvasId = 'c1';
@@ -56,7 +58,7 @@ const Set<String> _comingSoonIds = <String>{
   AppActionIds.focusNotifications,
 };
 
-/// 带非空提示词的图像配置（generationTarget 要求提示词非空）、一张文本节点、一张可导出的视频产物。
+/// 带非空提示词的图像配置、一张文本节点、一张可导出的视频产物。
 final List<CanvasNode> _seed = <CanvasNode>[
   const CanvasNode(
     id: 'img',
@@ -151,6 +153,7 @@ Future<_Rig> _pump(
     ),
     overrides: <Override>[
       shellControllerProvider.overrideWith(() => ShellNavigator(initial: shell)),
+      toastServiceProvider.overrideWithValue(RecordingToastService()),
       canvasNodesControllerProvider
           .overrideWith(() => FakeNodesController(nodes ?? _seed)),
       canvasEdgesControllerProvider
@@ -304,6 +307,31 @@ void main() {
       final AppAction save = _row(AppActionIds.saveAsCharacter);
       expect(save.isEnabled(c), isFalse);
       expect(save.disabledReason(c, rig.l), rig.l.appActionReasonSelectOneImage);
+    });
+
+    testWidgets('IN-2.4 命令面板生成遇到视频参考图，只出一张说明卡', (tester) async {
+      final rig = await _pump(
+        tester,
+        _onCanvas,
+        nodes: [
+          _seed.first.copyWith(typeConfig: const {'prompt': 'cat', 'provider_id': 'wanx-image'}),
+          _seed.last,
+        ],
+        edges: const [
+          CanvasEdge(
+            id: 'ref',
+            canvasId: _canvasId,
+            sourceNodeId: 'vid',
+            targetNodeId: 'img',
+            edgeType: EdgeType.data,
+          ),
+        ],
+      );
+      rig.select(['img']);
+      await _row(AppActionIds.generate).run(rig.c);
+      await tester.pumpAndSettle();
+      final toast = rig.container.read(toastServiceProvider) as RecordingToastService;
+      expect(toast.titles, [rig.l.errorUnresolvedInput]);
     });
 
     testWidgets('没选中 → 生成灰着，原因「选中一个配置节点才能生成」', (tester) async {

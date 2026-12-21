@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/constants/default_providers.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
+import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_lanes_controller.dart';
@@ -32,6 +33,7 @@ import 'package:inkframe/features/canvas/widgets/create_node_menu.dart';
 import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
 import 'package:inkframe/features/shell/models/shell_state.dart';
 import 'package:inkframe/features/shell/providers/shell_controller.dart';
+import 'package:inkframe/l10n/generated/app_localizations.dart';
 
 import '../../../_harness/fake_canvas.dart';
 import '../../../_harness/fake_toast_service.dart';
@@ -135,6 +137,7 @@ class _RecordingSubmit extends InspectorSubmitController {
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
   List<CanvasNode> nodes = _nodes,
+  List<CanvasEdge> edges = const [],
   Widget Function(Widget canvas)? around,
 }) async {
   const Widget canvas = CanvasView();
@@ -151,7 +154,7 @@ Future<ProviderContainer> _pump(
         () => ShellNavigator(initial: const ShellState(tab: ShellTab.canvas, canvasId: 'c1')),
       ),
       canvasNodesControllerProvider.overrideWith(() => _Nodes(nodes)),
-      canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController()),
+      canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController(edges)),
       canvasLanesControllerProvider.overrideWith(() => EmptyLanesController()),
       fileResolverServiceProvider.overrideWithValue(StubFileResolver()),
       toastServiceProvider.overrideWithValue(RecordingToastService()),
@@ -233,6 +236,57 @@ void main() {
   });
 
   group('Ctrl+↵ 生成选中', () {
+    const frame = CanvasEdge(
+      id: 'frame',
+      canvasId: 'c1',
+      sourceNodeId: 'img',
+      targetNodeId: 'vid',
+      edgeType: EdgeType.data,
+      role: EdgeRole.firstFrame,
+    );
+
+    testWidgets('IN-2.3 首帧没有成片时不提交，只出一张说明卡', (tester) async {
+      final c = await _pump(tester, edges: const [frame]);
+      _select(c, ['vid']);
+      await tester.pump();
+      await _sendCtrl(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_RecordingSubmit.log, isEmpty);
+      final toast = c.read(toastServiceProvider) as RecordingToastService;
+      expect(toast.titles, [lookupAppLocalizations(const Locale('en')).errorUnresolvedInput]);
+    });
+
+    testWidgets('空提示词按 Cmd+Enter 只出一张说明卡', (tester) async {
+      final c = await _pump(tester, nodes: [_img.copyWith(typeConfig: const {})]);
+      _select(c, ['img']);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(_RecordingSubmit.log, isEmpty);
+      final toast = c.read(toastServiceProvider) as RecordingToastService;
+      expect(toast.titles, [lookupAppLocalizations(const Locale('en')).inspectorGenerateDisabledEmptyPrompt]);
+    });
+
+    testWidgets('有首帧的视频快捷键使用图生视频模型', (tester) async {
+      const take = CanvasNode(
+        id: 'take',
+        label: 'Take',
+        type: CanvasNodeType.image,
+        role: NodeRole.result,
+        sourceNodeId: 'img',
+        canvasId: 'c1',
+        typeConfig: {'image_url': 'images/frame.png'},
+      );
+      final c = await _pump(tester, nodes: const [..._nodes, take], edges: const [frame]);
+      _select(c, ['vid']);
+      await tester.pump();
+      await _sendCtrl(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_RecordingSubmit.configs.single['provider_id'], 'wanx-i2v');
+    });
+
     testWidgets('恰好选中一张可生成的配置卡：提交一次，不走退出路径的 flush', (tester) async {
       final ProviderContainer c = await _pump(tester);
       _select(c, <String>['img']);
@@ -242,8 +296,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(_RecordingSubmit.log, <String>['submit:img']);
-      expect(_RecordingSubmit.configs, <Map<String, Object?>>[<String, Object?>{}],
-          reason: '没有挂起的编辑：终稿是空补丁，生成读库里那一行');
+      expect(_RecordingSubmit.configs.single, {'provider_id': kDefaultImageProviderId});
     });
 
     // B8：原来先借退出路径的 flushPendingWrites 冲一笔、再交空补丁——那一笔写失败就按「已用尽」记账、不再重试，
@@ -260,7 +313,7 @@ void main() {
 
       expect(_RecordingSubmit.log, <String>['submit:img'], reason: '不借退出路径的 flushPendingWrites');
       expect(_RecordingSubmit.configs, <Map<String, Object?>>[
-        <String, Object?>{'prompt': 'boat at dusk'},
+        <String, Object?>{'prompt': 'boat at dusk', 'provider_id': kDefaultImageProviderId},
       ]);
       // 收尾：替身的 submit 不落库，也就没收掉防抖计时器——让它到点走完（替身没跑真 build，那一笔写入是空操作）。
       await tester.pump(InspectorSubmitController.debounceDuration);

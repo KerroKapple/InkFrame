@@ -209,11 +209,13 @@ InkMenuEntry<String> _buildGenerate(CanvasMenuContext c) {
 }
 
 /// 生成只对右键的那一张。
-void _runGenerate(CanvasMenuContext c) {
+Future<void> _runGenerate(CanvasMenuContext c) async {
   final String? nodeId = c.request.nodeId;
   if (nodeId == null) return;
+  final nodes = c.ref.read(canvasNodesControllerProvider(c.canvasId)).valueOrNull;
+  final node = nodes?.where((n) => n.id == nodeId).firstOrNull;
   c.dismiss?.call();
-  generateNode(c.ref, nodeId: nodeId);
+  if (node != null) await generateNode(c.context, c.ref, node);
 }
 
 InkMenuEntry<String> _buildDuplicate(CanvasMenuContext c) => InkMenuEntry<String>(

@@ -17,6 +17,9 @@ import '../../generation/generation_controller.dart';
 import '../../notifications/providers/toast_service_provider.dart';
 import '../models/batch_result.dart';
 import '../models/canvas_node.dart';
+import '../providers/canvas_nodes_controller.dart';
+import '../providers/node_inputs.dart';
+import '../util/generate_feedback.dart';
 
 /// 没有种子时的占位字形（em dash U+2014）。稿上生成中那格写的就是它。
 const String kBatchSeedPlaceholder = '—';
@@ -75,6 +78,16 @@ class BatchSlotImage extends ConsumerWidget {
   );
 }
 
+/// 对比浮层也可能单独打开，提前订阅来源节点和入边。
+CanvasNode? watchBatchSource(WidgetRef ref, CanvasNode result) {
+  final canvasId = result.canvasId;
+  if (canvasId == null || result.sourceNodeId == null) return null;
+  final nodes = ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull;
+  final source = nodes?.where((n) => n.id == result.sourceNodeId).firstOrNull;
+  if (source != null) ref.watch(nodeInputsProvider(source));
+  return source;
+}
+
 /// slot 动作的统一执行口：失败落 toast，不把整块面板拖进错误态——
 /// 网格本身还是好的，坏的只是这一次动作。
 ///
@@ -82,8 +95,13 @@ class BatchSlotImage extends ConsumerWidget {
 Future<void> runBatchSlotAction(
   BuildContext context,
   WidgetRef ref,
-  Future<void> Function() action,
-) async {
+  Future<void> Function() action, {
+  CanvasNode? rerunSource,
+}) async {
+  if (rerunSource != null) {
+    final inputs = ref.read(nodeInputsProvider(rerunSource));
+    if (!await allowGenerate(context, ref, rerunSource, inputs) || !context.mounted) return;
+  }
   String? message;
   try {
     await action();
