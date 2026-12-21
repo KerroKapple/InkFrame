@@ -31,7 +31,7 @@
 - [ ] **E2E 主链路**：至少覆盖 生成 → 落盘 → 渲染 一条贯穿用例（script→storyboard→export 完整链可留到 beta 后）。
 - [ ] **性能基线**：canvas 节点 > 200 的 frame drop 量化 + 阈值守卫。
 - [ ] **Windows 烟测自动化**：macOS 已手动跑，Windows 缺 reproducible 流程。
-  — 已补 `smoke.yml`（macos-14 + windows-latest：build + test + boot）与本地可复现脚本；待 CI 首跑验证。
+  — 已补 `smoke.yml`（macos-15 + windows-latest：build + test + boot）与本地可复现脚本；待 CI 首跑验证。
 
 ### P1 — 广度铺量（收益高、可并行）
 - [ ] **Provider 试点**：DALL-E（`openai-image`）+ Stable Diffusion（`stability-image-core`）——计划已就绪并预审（`docs/superpowers/plans/2026-06-10-provider-{dalle,stable-diffusion}.md`）。
