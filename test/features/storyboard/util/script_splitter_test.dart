@@ -112,6 +112,15 @@ void main() {
       expect(splitScript('3D 渲染质感').single.notes, '3D 渲染质感');
     });
 
+    test('「第N天」、时刻、小数、范围是正文，不剥', () {
+      for (final s in ['第3天清晨', '第 2 次敲门', '3:15，列车进站', '3：15 列车进站', '3.5 秒的沉默', '10-20 人涌入']) {
+        expect(splitScript(s).single.notes, s);
+      }
+      expect(splitScript('1. 3 个人站着').single.notes, '3 个人站着');
+      expect(splitScript('1、3 个人站着').single.notes, '3 个人站着');
+      expect(splitScript('第3镜头：雨夜').single.notes, '雨夜');
+    });
+
     test('剥完只剩空 → 整段丢弃,不产生空草稿', () {
       expect(splitScript('1.\n\n真正的内容'), hasLength(1));
       expect(splitScript('1.\n\n真正的内容').single.notes, '真正的内容');

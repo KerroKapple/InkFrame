@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/errors/ink_error.dart';
 import '../../../core/interfaces/toast_service.dart';
 import '../../../core/models/provider_capabilities.dart';
+import '../../../core/models/shot_language.dart';
 import '../../../l10n/l10n_x.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/components/ink_input.dart';
@@ -155,7 +156,15 @@ class _ShotConfigInspectorState extends ConsumerState<ShotConfigInspector> {
           label: label,
           type: type,
           position: position,
-          typeConfig: <String, Object?>{'prompt': notes, ...extraConfig},
+          typeConfig: <String, Object?>{
+            'prompt': notes,
+            // AI 拆分写在镜头上的景别 / 机位等，生成时进提示词。
+            for (final e in ShotLanguage.fromTypeConfig(widget.node.typeConfig)
+                .toTypeConfigPatch()
+                .entries)
+              e.key: ?e.value,
+            ...extraConfig,
+          },
         );
       } on InkError catch (_) {
         _toastError(addFailedMsg);

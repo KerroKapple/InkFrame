@@ -69,6 +69,28 @@ void main() {
     return row['type_config']! as Map<String, Object?>;
   }
 
+  for (final (button, type) in const [
+    (Icons.add_photo_alternate_outlined, 'image'),
+    (Icons.movie_creation_outlined, 'video'),
+  ]) {
+    testWidgets('AI 拆出的景别与机位带进新建的 $type 配置，没有的键不写', (tester) async {
+      final node = await seedShot(const <String, Object?>{
+        'shot_notes': '山径破晓',
+        'shot_size': 'closeUp',
+        'camera_angle': 'low',
+      });
+      await pump(tester, node);
+      await tester.tap(find.byIcon(button));
+      await tester.pumpAndSettle();
+      final row = nodeRepo.rows.values.firstWhere((r) => r['type'] == type);
+      expect(row['type_config'], {
+        'prompt': '山径破晓',
+        'shot_size': 'closeUp',
+        'camera_angle': 'low',
+      });
+    });
+  }
+
   testWidgets('按钮存在;备注为空时与生成图片按钮一起禁用', (tester) async {
     final node = await seedShot(const <String, Object?>{});
     await pump(tester, node);
