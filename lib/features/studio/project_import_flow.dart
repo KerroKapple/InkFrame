@@ -17,6 +17,7 @@ import '../../core/interfaces/project_import_service.dart';
 import '../../core/interfaces/toast_service.dart';
 import '../../l10n/l10n_x.dart';
 import '../../theme/app_theme.dart';
+import '../../theme/components/close_route.dart';
 import '../../theme/tokens.dart';
 import '../notifications/providers/toast_service_provider.dart';
 import 'controllers/studio_state.dart';
@@ -57,13 +58,13 @@ Future<void> runProjectImportFlow(BuildContext context, WidgetRef ref) async {
     if (path == null || !context.mounted) return;
 
     // barrier 模态罩全程（导入分钟级；LB-22 同款）。
-    BuildContext? barrierCtx;
+    ModalRoute<Object?>? barrier;
     unawaited(showDialog<void>(
       context: context,
       barrierDismissible: false,
       barrierColor: context.inkColors.scrim,
       builder: (ctx) {
-        barrierCtx = ctx;
+        barrier = ModalRoute.of(ctx);
         return PopScope(
           canPop: false,
           child: AlertDialog(
@@ -91,9 +92,9 @@ Future<void> runProjectImportFlow(BuildContext context, WidgetRef ref) async {
       logger.error(_logModule, 'import unexpected', cause: e, stackTrace: st);
       result = const ImportResult(outcome: ImportOutcome.failed);
     } finally {
-      final ctx = barrierCtx;
-      if (ctx != null && ctx.mounted) {
-        Navigator.of(ctx).pop();
+      final route = barrier;
+      if (route != null) {
+        navigator.closeRoute(route);
       } else {
         navigator.pop();
       }

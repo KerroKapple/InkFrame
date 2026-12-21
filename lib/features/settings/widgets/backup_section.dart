@@ -22,6 +22,7 @@ import '../../studio/providers/project_export_busy.dart';
 import '../../../l10n/l10n_x.dart';
 import '../../../storage/pg_controller.dart';
 import '../../../theme/app_theme.dart';
+import '../../../theme/components/close_route.dart';
 import '../../../theme/components/ink_button.dart';
 import '../../../theme/components/ink_card.dart';
 import '../../../theme/tokens.dart';
@@ -233,13 +234,13 @@ class _BackupSectionState extends ConsumerState<BackupSection> {
     if (confirmed != true || !mounted) return;
 
     // barrier 模态罩住全程：关池窗口内其它站点写库必炸（评审生命周期 P2-1）。
-    BuildContext? barrierCtx;
+    ModalRoute<Object?>? barrier;
     unawaited(showDialog<void>(
       context: context,
       barrierDismissible: false,
       barrierColor: context.inkColors.scrim,
       builder: (ctx) {
-        barrierCtx = ctx;
+        barrier = ModalRoute.of(ctx);
         return PopScope(
           canPop: false,
           child: AlertDialog(
@@ -268,9 +269,9 @@ class _BackupSectionState extends ConsumerState<BackupSection> {
     } finally {
       // 收 barrier：优先按 dialog 自身 route 收；builder 未及构建时兜底
       // 弹根导航栈顶（showDialog 的 route 推入是同步的）。
-      final ctx = barrierCtx;
-      if (ctx != null && ctx.mounted) {
-        Navigator.of(ctx).pop();
+      final route = barrier;
+      if (route != null) {
+        navigator.closeRoute(route);
       } else if (navigator.canPop()) {
         navigator.pop();
       }

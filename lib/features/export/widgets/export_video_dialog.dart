@@ -14,6 +14,7 @@ import '../../../core/interfaces/file_resolver_service.dart';
 import '../../../core/interfaces/toast_service.dart';
 import '../../../l10n/l10n_x.dart';
 import '../../../theme/app_theme.dart';
+import '../../../theme/components/close_route.dart';
 import '../../../theme/components/ink_error_banner.dart';
 import '../../../theme/components/ink_input.dart';
 import '../../../theme/components/ink_progress_bar.dart';
@@ -428,6 +429,7 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
     // 那之后本 State 的 context 和 ref 已经不能用了。
     final toast = ref.read(toastServiceProvider);
     final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final resolver = ref.read(fileResolverServiceProvider);
     final ordered = <CanvasNode>[
       for (final n in _rows)
@@ -445,7 +447,7 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
     switch (ref.read(exportControllerProvider)) {
       case ExportVideoSuccess(:final relativePath):
         final absolutePath = _absolutePath(resolver, relativePath);
-        navigator.pop();
+        navigator.closeRoute(route);
         // 导出是一段长任务（ffmpeg 拼接），跑完时用户未必还盯着屏幕：成功卡带 chime。
         toast.show(
           l.exportVideoSuccess(relativePath),

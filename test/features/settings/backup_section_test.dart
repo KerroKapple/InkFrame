@@ -15,6 +15,7 @@ import 'package:inkframe/features/notifications/providers/toast_service_provider
 import 'package:inkframe/features/settings/widgets/backup_section.dart';
 import 'package:inkframe/features/shell/models/shell_state.dart';
 import 'package:inkframe/features/shell/providers/shell_controller.dart';
+import 'package:inkframe/features/shell/widgets/close_app_dialog.dart';
 import 'package:inkframe/l10n/generated/app_localizations.dart';
 import 'package:inkframe/storage/pg_controller.dart';
 import 'package:inkframe/theme/app_theme.dart';
@@ -322,6 +323,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Restoring…'), findsNothing);
     expect(toast.shown.single.title, 'Restore complete');
+  });
+
+  testWidgets('还原完成时关窗确认正开着：只收还原遮罩，确认框留着', (tester) async {
+    backup.backups = [_info('inkframe-2026-07-15.dump', BackupKind.daily)];
+    flow.gate = Completer<void>();
+    await pump(tester);
+    await tester.tap(find.text('Restore'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Restore').last);
+    await tester.pump();
+    unawaited(confirmAppClose(tester.element(find.byType(BackupSection)), 1));
+    await tester.pump();
+
+    flow.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Close anyway'), findsOneWidget);
   });
 
   testWidgets('databaseRestoreBusyProvider=true → 备份/还原钮均不可用', (tester) async {
