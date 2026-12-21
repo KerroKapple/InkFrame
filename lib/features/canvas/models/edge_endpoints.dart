@@ -6,7 +6,7 @@
 // deleted_at IS NULL）保证在世的至多一条。
 //
 // role 只给复原用、**不参与匹配**：updateRole 改过角色的边仍是「那一条」。
-// 需要「上游所属配置节点」级别的找边（tc-take-edge-follow）另写匹配函数，
+// 需要「上游所属配置节点」级别的找边另写匹配函数，
 // 别改这里 [EdgeEndpoints.matches] 的语义。
 //
 // 手写不可变值对象（同 canvas_edge.dart 写法），== / hashCode 覆盖四个字段。
