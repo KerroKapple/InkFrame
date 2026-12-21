@@ -5,8 +5,7 @@
 //   镜头运动 固定种子 / 忽略泳道风格
 // 之后是既有的预设 / 角色 / 最终提示词预览 / 生成状态四段。
 //
-// 提示词本身不在这里编辑——画布底部提示词条是唯一入口（稿）；本面板只读 node.promptText
-// 供预设「存当前」与预览拼接；预设点选写库后 invalidate 节点控制器，提示词条随之重载。
+// 提示词在画布底部编辑，预览、存预设和生成都读最新编辑。
 // 稿上的「模型 / 帧率」两行在 provider 能力表里没有对应字段（只有 provider_id），不画。
 //
 // 纯 UI 层：持久化与提交状态机委托 InspectorSubmitController(nodeId)。
@@ -76,8 +75,6 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
 
   InspectorSubmitController get _submitCtrl =>
       ref.read(inspectorSubmitControllerProvider(widget.node.id).notifier);
-
-  String get _prompt => widget.node.promptText ?? '';
 
   /// 应用预设：写 prompt + negative（节点级）并让节点控制器重载——提示词条按 node 重建。
   Future<void> _applyPreset(PromptPreset preset) async {
@@ -170,7 +167,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
   }
 
   void _submit() {
-    final prompt = _prompt.trim();
+    final prompt = ref.read(inspectorPromptProvider(widget.node)).trim();
     if (prompt.isEmpty || _providerId == null) return;
     final selected = _selectedCaps(ref.read(providerCapabilitiesListProvider));
     final seed = int.tryParse(_seedCtrl.text.trim());
@@ -197,6 +194,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
 
   @override
   Widget build(BuildContext context) {
+    final prompt = ref.watch(inspectorPromptProvider(widget.node));
     final caps = ref.watch(providerCapabilitiesListProvider);
     final l = context.l10n;
     final selected = _selectedCaps(caps);
@@ -213,6 +211,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
       lastUsedProviderId:
           ref.read(preferencesServiceProvider).current.lastImageProviderId,
       pending: <String, Object?>{
+        'prompt': prompt,
         'provider_id': _providerId,
         if (_resolution != null) 'resolution': _resolution!.name,
         'batch_size': _batch ?? 1,
@@ -407,7 +406,10 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
                 child: _PresetsSection(
                   targetNode: widget.node,
                   onApply: _applyPreset,
-                  readCurrent: () => (prompt: _prompt, negative: _negCtrl.text),
+                  readCurrent: () => (
+                    prompt: ref.read(inspectorPromptProvider(widget.node)),
+                    negative: _negCtrl.text,
+                  ),
                 ),
               ),
             ],
@@ -434,7 +436,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
                 child: _PromptPreview(
                   node: widget.node,
                   canvasId: widget.node.canvasId!,
-                  currentPrompt: _prompt,
+                  currentPrompt: prompt,
                   ignoreLane: _ignoreLane,
                 ),
               ),
@@ -446,7 +448,7 @@ class _ImageConfigInspectorState extends ConsumerState<ImageConfigInspector> {
           child: InspectorStatusBinding(
             nodeId: widget.node.id,
             providerId: _providerId,
-            promptEmpty: _prompt.trim().isEmpty,
+            promptEmpty: prompt.trim().isEmpty,
             generateLabel: l.inspectorGenerate,
             disabledEmptyPromptText: l.inspectorGenerateDisabledEmptyPrompt,
             disabledNoKeyText: l.inspectorGenerateDisabledNoKey,
