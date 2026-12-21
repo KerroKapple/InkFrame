@@ -15,6 +15,9 @@ import '../../_harness/fake_batch_result.dart';
 
 /// 最小 CancelSignal 桩：只暴露实时取消位。
 class _Cancel implements CancelSignal {
+  @override
+  bool get canResume => false;
+
   _Cancel(this.cancelled);
   @override
   bool cancelled;

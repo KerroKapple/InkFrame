@@ -697,6 +697,12 @@ void main() {
       expect((await repo.findBySlot(res, 0))?['id'].toString(), id);
       expect(await repo.listByNode(res), hasLength(1));
       await repo.update(id, {'status': 'success', 'output_url': '/tmp/x'});
+      // 补取的失败写入晚于另一轮成功。
+      expect(await repo.update(id, {'status': 'error', 'error_code': 'download_failed'}), 0);
+      final saved = await repo.findById(id);
+      expect(saved?['status'], 'success');
+      expect(saved?['error_code'], isNull);
+      expect(saved?['output_url'], '/tmp/x');
       expect(await repo.markPromoted(id: id, promotedNodeId: promoted), 1);
       expect((await repo.findById(id))?['promoted'], true);
       await repo.hardDelete(id);

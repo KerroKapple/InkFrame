@@ -90,8 +90,8 @@ class InMemoryJobQueueService implements JobQueueService {
   final Duration _pollTimeout;
   final Random _random;
 
-  final Queue<_PendingJob> _pending = Queue<_PendingJob>();
-  final Map<String, _PendingJob> _pendingIndex = <String, _PendingJob>{};
+  final Queue<PendingJob> _pending = Queue<PendingJob>();
+  final Map<String, PendingJob> _pendingIndex = <String, PendingJob>{};
   final Map<String, RunningJob> _running = <String, RunningJob>{};
   final Map<String, int> _perProviderSlots = <String, int>{};
   bool _disposed = false;
@@ -135,7 +135,7 @@ class InMemoryJobQueueService implements JobQueueService {
       'job_id': task.jobId,
       'provider_id': task.providerId,
     });
-    final pendingJob = _PendingJob(task, handle, remoteId);
+    final pendingJob = PendingJob(task, handle, remoteId);
     _pending.add(pendingJob);
     _pendingIndex[task.jobId] = pendingJob;
     _schedule();
@@ -220,7 +220,7 @@ class InMemoryJobQueueService implements JobQueueService {
   ];
 
   void _exit(JobHandleImpl handle, String? remoteId) {
-    if (remoteId == null || remoteId.startsWith('local://')) {
+    if (!isRemoteJobId(remoteId)) {
       // 关池后写入可能失败，下次启动兜底。
       _state
           .persistCancel(handle.jobId, onExit: true, fromStatuses: _inFlight)
@@ -246,7 +246,7 @@ class InMemoryJobQueueService implements JobQueueService {
     }
   }
 
-  _PendingJob? _pickNextSchedulable() {
+  PendingJob? _pickNextSchedulable() {
     for (final p in _pending) {
       if (p.cancelled) continue;
       final cap = _registry.get(p.task.providerId).capabilities.maxConcurrentJobs;
@@ -265,7 +265,7 @@ class InMemoryJobQueueService implements JobQueueService {
     }
   }
 
-  Future<void> _runJob(_PendingJob job) async {
+  Future<void> _runJob(PendingJob job) async {
     final task = job.task;
     final handle = job.handle;
     final provider = _registry.get(task.providerId);
@@ -316,18 +316,35 @@ class InMemoryJobQueueService implements JobQueueService {
       final error = e is InkError
           ? e
           : UnknownError(cause: e, stackTrace: st, extra: {'job_id': task.jobId});
-      int? rows;
-      try {
-        rows = await _state.persistFailure(task, error, running);
-      } catch (_) {
-        // 还原时池可能已关闭，仍须结束句柄。
+      if (running.canResume && canDeferFetch(error)) {
+        // 暂停只结束本次句柄，不写终态。取消已抢先时仍须收敛槽位。
+        if (running.cancelled) {
+          await _finishCancelled(task, handle);
+        } else {
+          _emitFailure(handle, RemoteResultPendingError(cause: error));
+        }
+        return;
       }
-      _emitFailure(handle, _arbitrate(rows, running, error, task.jobId));
+      await _finishFailure(task, running, error);
     } finally {
       _running.remove(task.jobId);
       _release(task.providerId);
       _schedule();
     }
+  }
+
+  Future<void> _finishFailure(
+    GenerationTask task,
+    RunningJob running,
+    InkError error,
+  ) async {
+    int? rows;
+    try {
+      rows = await _state.persistFailure(task, error, running);
+    } catch (_) {
+      // 还原时池可能已关闭，仍须结束句柄。
+    }
+    _emitFailure(running.handle, _arbitrate(rows, running, error, task.jobId));
   }
 
   Future<void> _pollLoop(
@@ -339,30 +356,28 @@ class InMemoryJobQueueService implements JobQueueService {
     required Duration pollTimeout,
     required Duration pollInitial,
   }) async {
-    final deadline = DateTime.now().add(pollTimeout);
-    var interval = pollInitial;
+    final backoff = PollBackoff(
+      pollInitial,
+      _pollMax,
+      _pollMultiplier,
+      _random,
+      pollTimeout,
+    );
     var enteredPolling = false;
-
-    // 退避 + jitter；可中断（cancel/dispose wake 后立即返回）。
-    Future<void> backoff() {
-      final jitter = 1.0 + (_random.nextDouble() - 0.5) * 0.4; // ±20%
-      final nextMs =
-          (interval.inMilliseconds * _pollMultiplier * jitter).round();
-      interval =
-          Duration(milliseconds: nextMs.clamp(0, _pollMax.inMilliseconds));
-      return running.sleep(interval);
-    }
+    var downloads = 0;
+    InkError? lastPollError;
 
     while (!running.suspended) {
       if (running.cancelled) {
         await _finishCancelled(task, handle);
         return;
       }
-      if (DateTime.now().isAfter(deadline)) {
+      if (backoff.expired) {
         final timeoutErr = ProviderError(
           code: InkErrorCode.pollTimeout,
           extra: {'provider_id': task.providerId, 'job_id': task.jobId},
         );
+        if (running.canResume) throw lastPollError ?? timeoutErr;
         final rows = await _state.persistTimeout(task, timeoutErr, running);
         _emitFailure(handle, _arbitrate(rows, running, timeoutErr, task.jobId));
         return;
@@ -371,9 +386,11 @@ class InMemoryJobQueueService implements JobQueueService {
       final JobStatus status;
       try {
         status = await provider.poll(providerJobId);
+        lastPollError = null;
       } on InkError catch (e) {
         if (!e.retryable) rethrow;
-        await backoff();
+        lastPollError = e;
+        await backoff.wait(running);
         continue;
       }
       if (running.suspended) return;
@@ -399,16 +416,7 @@ class InMemoryJobQueueService implements JobQueueService {
           }
           final hasInline = inlineBytes != null && inlineBytes.isNotEmpty;
 
-          if (task.batchSize > 1 && !hasInline && remoteUrls.isEmpty) {
-            throw ProviderError(
-              code: InkErrorCode.providerInvalidResponse,
-              extra: {
-                'provider_id': task.providerId,
-                'job_id': task.jobId,
-                'reason': 'batch_zero_outputs',
-              },
-            );
-          }
+          validateBatchOutput(task, hasInline, remoteUrls);
           if (hasInline) {
             final ioErr =
                 await _media.persistInlineBytes(task, inlineBytes, running);
@@ -418,10 +426,18 @@ class InMemoryJobQueueService implements JobQueueService {
 
           // 批量下 inline 与 remote 互斥，避免同名双写。
           if (remoteUrls.isNotEmpty && !(task.batchSize > 1 && hasInline)) {
-            final err =
-                await _media.persistRemoteUrls(task, remoteUrls, running);
+            downloads++;
+            try {
+              final err =
+                  await _media.persistRemoteUrls(task, remoteUrls, running);
+              if (err != null) throw err;
+            } on InkError catch (e) {
+              if (!e.retryable || downloads >= 3) rethrow;
+              // 签名链接可能过期，退避后重新轮询。
+              await backoff.wait(running);
+              continue;
+            }
             if (running.suspended) return;
-            if (err != null) throw err;
           }
           final rows = await _state.persistTransition(
             task.jobId,
@@ -430,6 +446,8 @@ class InMemoryJobQueueService implements JobQueueService {
             extra: {
               JobCol.completedAt: DateTime.now().toUtc().toIso8601String(),
               JobCol.progress: 1.0,
+              JobCol.errorCode: null,
+              JobCol.errorMessage: null,
             },
           );
           // HI-02：0 行 = cancel 抢先落库，对外以 cancelled 为准，不补发 success。
@@ -441,10 +459,12 @@ class InMemoryJobQueueService implements JobQueueService {
           handle.complete(status);
           return;
         case JobFailure(:final error):
-          throw error;
+          // 服务商明确判定任务失败，即使错误码与临时故障相同也要落终态。
+          await _finishFailure(task, running, error);
+          return;
       }
 
-      await backoff();
+      await backoff.wait(running);
     }
   }
 
@@ -470,12 +490,4 @@ class InMemoryJobQueueService implements JobQueueService {
 
   InkError _cancelledError(String jobId) =>
       CancelledError.byUser(extra: {'job_id': jobId});
-}
-
-class _PendingJob {
-  _PendingJob(this.task, this.handle, this.remoteId);
-  final String? remoteId;
-  final GenerationTask task;
-  final JobHandleImpl handle;
-  bool cancelled = false;
 }

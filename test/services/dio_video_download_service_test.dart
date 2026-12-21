@@ -3,6 +3,7 @@
 //
 // 用 http_mock_adapter 拦截 dio 请求，不打真 socket。
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -47,12 +48,61 @@ void main() {
 
     final svc = DioVideoDownloadService(dio);
     final dst = File(p.join(tmp.path, 'out.mp4'));
+    await dst.writeAsBytes([99]);
     final result = await svc.download(
       url: 'https://fake/video.mp4',
       destination: dst,
     );
 
     expect(await result.readAsBytes(), bytes);
+  });
+
+  test('重新下载拿到错误页，旧文件原样保留', () async {
+    adapter.onGet('https://fake/error', (s) => s.reply(200, 'oops', headers: {
+      'content-type': ['text/html'],
+    }));
+    final dst = File(p.join(tmp.path, 'old.mp4'));
+    await dst.writeAsBytes([9, 8]);
+    await expectLater(
+      DioVideoDownloadService(dio).download(
+        url: 'https://fake/error',
+        destination: dst,
+      ),
+      throwsA(isA<VideoDownloadError>()),
+    );
+    expect(await dst.readAsBytes(), [9, 8]);
+    expect(tmp.listSync().single.path, dst.path);
+  });
+
+  test('同一路径先发的下载最后失败，不能删除后发的下载', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (options, handler) async {
+      if (options.path.endsWith('/old')) {
+        started.complete();
+        await release.future;
+      }
+      handler.next(options);
+    }));
+    adapter.onGet('https://fake/old', (s) => s.reply(404, 'gone'));
+    adapter.onGet('https://fake/new', (s) => s.reply(200, Uint8List.fromList([7]),
+        headers: {'content-type': ['video/mp4']}));
+    final svc = DioVideoDownloadService(dio);
+    final dst = File(p.join(tmp.path, 'out.mp4'));
+    final older = expectLater(
+      svc.download(url: 'https://fake/old', destination: dst),
+      throwsA(isA<VideoDownloadError>()),
+    );
+    await started.future;
+    try {
+      await svc.download(url: 'https://fake/new', destination: dst);
+      expect(tmp.listSync(), hasLength(2));
+    } finally {
+      release.complete();
+      await older;
+    }
+    expect(await dst.readAsBytes(), [7]);
+    expect(tmp.listSync().single.path, dst.path);
   });
 
   test('下载 404 → VideoDownloadError(404)，不留残文件', () async {

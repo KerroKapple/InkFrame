@@ -89,7 +89,7 @@ class _FakeJobRepo implements JobRepository {
 class _FakeNodeRepo implements NodeRepository {
   int convergeCalls = 0;
   final deleted = <String>[];
-  final config = <String, Object?>{};
+  final configs = <String, Map<String, Object?>>{};
 
   @override
   Future<int> softDelete(String id) async {
@@ -99,12 +99,13 @@ class _FakeNodeRepo implements NodeRepository {
 
   @override
   Future<int> patchTypeConfig(String id, Map<String, Object?> patch) async {
-    config.addAll(patch);
+    configs.putIfAbsent(id, () => {}).addAll(patch);
     return 1;
   }
 
   @override
-  Future<Map<String, Object?>?> findById(String id) async => {'type_config': config};
+  Future<Map<String, Object?>?> findById(String id) async =>
+      {'type_config': configs[id]};
 
   // LB-14：init() 应在孤儿回收后调用一次空 result 壳收敛。
   @override

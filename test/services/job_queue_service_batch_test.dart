@@ -1,7 +1,6 @@
 // JobQueueService 批量/变体生产侧（M2 P0）：
 //   - batchSize>1 逐 URL 下载到 images/{jobId}-{i}.png，逐 slot 落终态
-//   - 部分成功（≥1 张）→ job success，失败 slot 独立 error
-//   - 全败 → job 失败
+//   - 远端下载失败保留生成中的槽位，重启后补齐
 //   - URL 数 < batchSize → 缺失 slot 收敛 error
 //   - 取消：已成功 slot 保留，generating slot → cancelled，job 对外 cancelled
 //   - init() 孤儿回收：generating slot → cancelled(cancelled_on_exit)
@@ -23,6 +22,9 @@ import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/core/models/key_validation_result.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
 import 'package:inkframe/core/paths/app_paths.dart';
+import 'package:inkframe/features/generation/generation_job_tracker.dart';
+import 'package:inkframe/features/generation/models/job_state.dart';
+import 'package:inkframe/features/generation/providers/jobs_registry.dart';
 import 'package:inkframe/providers/provider_registry.dart';
 import 'package:inkframe/services/file_resolver_service.dart';
 import 'package:inkframe/services/job_queue_service.dart';
@@ -35,6 +37,7 @@ class _FakeProvider implements Submittable, Pollable, KeyValidatable {
   _FakeProvider({
     required this.providerId,
     required this.pollSequence,
+    this.pollError,
   }) : _capabilities = ProviderCapabilities(
           providerId: providerId,
           region: ProviderRegion.global,
@@ -63,15 +66,23 @@ class _FakeProvider implements Submittable, Pollable, KeyValidatable {
   final List<JobStatus> pollSequence;
   final ProviderCapabilities _capabilities;
   int _pollCalls = 0;
+  final InkError? pollError;
+  final polled = <String>[];
+  int submissions = 0;
 
   @override
   ProviderCapabilities get capabilities => _capabilities;
 
   @override
-  Future<JobId> submit(GenerationTask task) async => 'fake-${task.jobId}';
+  Future<JobId> submit(GenerationTask task) async {
+    submissions++;
+    return 'fake-${task.jobId}';
+  }
 
   @override
   Future<JobStatus> poll(JobId id) async {
+    polled.add(id);
+    if (pollError != null) throw pollError!;
     final idx = _pollCalls.clamp(0, pollSequence.length - 1);
     _pollCalls++;
     return pollSequence[idx];
@@ -156,7 +167,15 @@ class _FakeJobRepo implements JobRepository {
   Future<int> hardDelete(String id) => throw UnimplementedError();
 }
 
+class _Registry extends JobsRegistry {
+  late JobState last;
+
+  @override
+  void upsert(JobState job) => last = job;
+}
+
 class _FakeNodeRepo implements NodeRepository {
+  final deleted = <String>[];
   final Map<String, List<Map<String, Object?>>> patches = {};
 
   @override
@@ -182,8 +201,8 @@ class _FakeNodeRepo implements NodeRepository {
   }) =>
       throw UnimplementedError();
   @override
-  Future<Map<String, Object?>?> findById(String id) =>
-      throw UnimplementedError();
+  Future<Map<String, Object?>?> findById(String id) async =>
+      {'type_config': patches[id]?.last};
   @override
   Future<List<Map<String, Object?>>> listByCanvas(String canvasId) =>
       throw UnimplementedError();
@@ -199,7 +218,10 @@ class _FakeNodeRepo implements NodeRepository {
   Future<int> update(String id, Map<String, Object?> patch) =>
       throw UnimplementedError();
   @override
-  Future<int> softDelete(String id) => throw UnimplementedError();
+  Future<int> softDelete(String id) async {
+    deleted.add(id);
+    return 1;
+  }
   @override
   Future<int> restore(String id) => throw UnimplementedError();
   @override
@@ -209,12 +231,17 @@ class _FakeNodeRepo implements NodeRepository {
 /// URL 含 'bad' 时抛 404，其余落盘成功。
 class _SelectiveDownloader implements VideoDownloadService {
   final List<String> succeeded = [];
+  final attempts = <String>[];
+  void Function()? onSecond;
 
   @override
   Future<File> download({
     required String url,
     required File destination,
   }) async {
+    attempts.add(url);
+    if (attempts.length == 2) onSecond?.call();
+    if (url == 'disk') throw const FileSystemException('disk full');
     if (url.contains('bad')) {
       throw VideoDownloadError(url: url, httpStatus: 404);
     }
@@ -256,6 +283,7 @@ InMemoryJobQueueService _build({
   required FileResolverService fileResolver,
   required FakeBatchResultRepo batchRepo,
   VideoDownloadService? downloader,
+  Duration timeout = const Duration(seconds: 5),
 }) =>
     InMemoryJobQueueService(
       registry: registry,
@@ -268,7 +296,7 @@ InMemoryJobQueueService _build({
       pollInitialInterval: const Duration(milliseconds: 1),
       pollMaxInterval: const Duration(milliseconds: 5),
       pollBackoffMultiplier: 1.0,
-      pollTimeout: const Duration(seconds: 5),
+      pollTimeout: timeout,
     );
 
 GenerationTask _task({
@@ -369,71 +397,213 @@ void main() {
       svc.dispose();
     });
 
-    test('部分失败：失败 slot 独立 error(download_failed)，job 仍 success', () async {
-      final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
-        JobStatus.success(remoteUrls: [
-          'https://fake/0.png',
-          'https://fake/bad.png',
-          'https://fake/2.png',
-        ]),
-      ]);
-      final registry = CachingProviderRegistry({'fake': () => provider});
-      repo.seed('jb2');
-      await _seedSlots(batchRepo, 'jb2', 3);
-
-      final svc = _build(
-        registry: registry,
+    InMemoryJobQueueService launch(
+      _FakeProvider provider,
+      _SelectiveDownloader downloader, {
+      Duration timeout = const Duration(seconds: 5),
+    }) {
+      final queue = _build(
+        registry: CachingProviderRegistry({'fake': () => provider}),
         repo: repo,
         nodeRepo: nodeRepo,
         fileResolver: fileResolver,
         batchRepo: batchRepo,
-        downloader: _SelectiveDownloader(),
+        downloader: downloader,
+        timeout: timeout,
       );
-      final h = await svc.submit(_task(jobId: 'jb2'));
-      final terminal = await h.done;
+      addTearDown(queue.dispose);
+      return queue;
+    }
 
-      expect(terminal, isA<JobSuccess>());
-      expect(repo.rows['jb2']!['status'], 'success');
-      expect(_slot(batchRepo, 0)['status'], 'success');
-      expect(_slot(batchRepo, 1)['status'], 'error');
-      expect(_slot(batchRepo, 1)['error_code'], 'download_failed');
-      expect(_slot(batchRepo, 2)['status'], 'success');
-      expect(nodeRepo.patches[_kNode]!.first['image_url'], 'images/jb2-0.png');
-      svc.dispose();
+    void recoverPaidRow() {
+      final row = repo.rows['paid']!;
+      expect(row['status'], anyOf('submitted', 'polling'));
+      expect(row['remote_task_id'], 'fake-paid');
+      expect(row['completed_at'], isNull);
+      expect(row['error_code'], isNull);
+      expect(row['error_message'], isNull);
+      repo.candidates.add(ResumableJob(
+        jobId: 'paid',
+        providerId: 'fake',
+        remoteTaskId: row['remote_task_id'] as String,
+        projectId: 'proj-1',
+        canvasId: 'canvas-1',
+        sourceNodeId: 's',
+        resultNodeId: _kNode,
+        batchSize: 2,
+        isVideo: false,
+      ));
+    }
+
+    const fresh = JobStatus.success(remoteUrls: ['fresh0', 'fresh1']);
+    for (final cause in const <InkError>[
+      ProviderError(code: InkErrorCode.invalidKey),
+      ProviderError(code: InkErrorCode.invalidKey, extra: {'reason': 'key_not_configured'}),
+      LocalIOError(extra: {'op': 'retrieve'}),
+      LocalIOError(extra: {'op': 'write'}),
+      NetworkError(code: InkErrorCode.networkTimeout),
+      NetworkError(code: InkErrorCode.networkOffline),
+      ProviderError(code: InkErrorCode.providerBusy),
+      ProviderError(code: InkErrorCode.providerServer),
+      ProviderError(code: InkErrorCode.pollTimeout),
+      DownloadError(),
+    ]) {
+      test('远端 ${cause.code.wire} ${cause.extra} 保留任务，下次启动补齐', () async {
+        repo.seed('paid');
+        await _seedSlots(batchRepo, 'paid', 2);
+        final timeout = cause.code == InkErrorCode.pollTimeout;
+        final disk = cause.extra['op'] == 'write';
+        final fetching = disk || cause is DownloadError;
+        final provider = _FakeProvider(
+          providerId: 'fake',
+          pollError: timeout || fetching ? null : cause,
+          pollSequence: [
+            if (timeout)
+              const JobStatus.inProgress(progress: 0.5)
+            else if (disk)
+              const JobStatus.success(remoteUrls: ['good', 'disk'])
+            else
+              const JobStatus.success(remoteUrls: ['good', 'bad']),
+          ],
+        );
+        final downloads = _SelectiveDownloader();
+        final first = launch(provider, downloads,
+            timeout: fetching
+                ? const Duration(seconds: 5)
+                : const Duration(milliseconds: 100));
+        final handle = await first.submit(_task(jobId: 'paid', batchSize: 2));
+        final registry = _Registry();
+        await GenerationJobTracker(
+          nodes: nodeRepo, batchResults: batchRepo, jobsRegistry: registry,
+        ).track(handle, canvasId: 'canvas-1', projectId: 'proj-1',
+            resultNodeId: _kNode, providerId: 'fake', sourceNodeId: 's', batchSize: 2);
+        final error = (registry.last as JobFailed).error;
+        expect(error.code, InkErrorCode.remoteResultPending);
+        expect((error.cause as InkError).code, cause.code);
+        expect(nodeRepo.deleted, isEmpty);
+        expect(nodeRepo.patches, isEmpty);
+        if (fetching) {
+          expect(downloads.attempts,
+              disk ? ['good', 'disk'] : ['good', 'bad', 'bad', 'bad']);
+          expect(_slot(batchRepo, 0)['status'], 'success');
+        } else {
+          expect(_slot(batchRepo, 0)['status'], 'generating');
+        }
+        expect(_slot(batchRepo, 1)['status'], 'generating');
+        expect(_slot(batchRepo, 1)['error_code'], isNull);
+        first.dispose();
+        recoverPaidRow();
+
+        final next = _FakeProvider(providerId: 'fake', pollSequence: const [fresh]);
+        final retry = _SelectiveDownloader();
+        final second = launch(next, retry);
+        await second.init();
+        expect(await second.resume().single.$2.done, isA<JobSuccess>());
+        expect(next.submissions, 0);
+        expect(next.polled, ['fake-paid']);
+        expect(retry.attempts, [if (!fetching) 'fresh0', 'fresh1']);
+        expect(nodeRepo.patches[_kNode]!.single['image_url'], 'images/paid-0.png');
+        expect(repo.rows['paid']!['status'], 'success');
+        expect(repo.rows['paid']!['error_code'], isNull);
+        for (final slot in batchRepo.rows.values) {
+          expect(slot['status'], 'success');
+          expect(slot['error_code'], isNull);
+        }
+      });
+    }
+
+    for (final code in [InkErrorCode.contentPolicy, InkErrorCode.invalidParameter]) {
+      test('轮询抛出 ${code.wire} 仍终结任务', () async {
+        repo.seed('paid');
+        await _seedSlots(batchRepo, 'paid', 2);
+        final queue = launch(
+          _FakeProvider(providerId: 'fake', pollError: ProviderError(code: code),
+              pollSequence: const []),
+          _SelectiveDownloader(),
+        );
+        final handle = await queue.submit(_task(jobId: 'paid', batchSize: 2));
+        expect((await handle.done as JobFailure).error.code, code);
+        expect(repo.rows['paid']!['status'], 'error');
+        expect(repo.rows['paid']!['completed_at'], isNotNull);
+        expect(_slot(batchRepo, 0)['error_code'], code.wire);
+      });
+    }
+
+    test('重新轮询拿新链接，跳过已成功的槽位', () async {
+      repo.seed('paid');
+      await _seedSlots(batchRepo, 'paid', 2);
+      final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
+        JobStatus.success(remoteUrls: ['first', 'bad']),
+        fresh,
+      ]);
+      final downloads = _SelectiveDownloader();
+      final queue = launch(provider, downloads);
+      final handle = await queue.submit(_task(jobId: 'paid', batchSize: 2));
+      expect(await handle.done, isA<JobSuccess>());
+      expect(downloads.attempts, ['first', 'bad', 'fresh1']);
+      expect(provider.polled, ['fake-paid', 'fake-paid']);
+      expect(provider.submissions, 1);
+      expect(nodeRepo.patches[_kNode]!.single['image_url'], 'images/paid-0.png');
     });
 
-    test('全败 → job error + 全 slot error', () async {
-      final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
-        JobStatus.success(remoteUrls: [
-          'https://fake/bad0.png',
-          'https://fake/bad1.png',
-          'https://fake/bad2.png',
+    for (final saved in [false, true]) {
+      test('全败只取三轮，保留槽位原状态，已有成功记录但文件缺失=$saved', () async {
+        repo.seed('paid');
+        await _seedSlots(batchRepo, 'paid', 2);
+        if (saved) {
+          _slot(batchRepo, 0).addAll({
+            'status': 'success',
+            'output_url': 'images/paid-0.png',
+          });
+        }
+        final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
+          JobStatus.success(remoteUrls: ['bad0', 'bad1']),
+        ]);
+        final downloads = _SelectiveDownloader();
+        final queue = launch(provider, downloads);
+        final handle = await queue.submit(_task(jobId: 'paid', batchSize: 2));
+        final error = (await handle.done as JobFailure).error;
+        expect(error.code, InkErrorCode.remoteResultPending);
+        expect(error.cause, isA<DownloadError>());
+        expect(downloads.attempts, ['bad0', 'bad1', 'bad0', 'bad1', 'bad0', 'bad1']);
+        expect(_slot(batchRepo, 0)['status'], saved ? 'success' : 'generating');
+        expect(_slot(batchRepo, 1)['status'], 'generating');
+        expect(nodeRepo.patches, isEmpty);
+      });
+    }
+
+    test('批量中途退出，续轮时任务过期，保留已下载图片和节点并报告失败', () async {
+      repo.seed('paid');
+      await _seedSlots(batchRepo, 'paid', 2);
+      final downloads = _SelectiveDownloader();
+      final first = launch(
+        _FakeProvider(providerId: 'fake', pollSequence: const [
+          JobStatus.success(remoteUrls: ['good', 'bad']),
         ]),
-      ]);
-      final registry = CachingProviderRegistry({'fake': () => provider});
-      repo.seed('jb3');
-      await _seedSlots(batchRepo, 'jb3', 3);
-
-      final svc = _build(
-        registry: registry,
-        repo: repo,
-        nodeRepo: nodeRepo,
-        fileResolver: fileResolver,
-        batchRepo: batchRepo,
-        downloader: _SelectiveDownloader(),
+        downloads,
       );
-      final h = await svc.submit(_task(jobId: 'jb3'));
-      final terminal = await h.done;
-
-      expect(terminal, isA<JobFailure>());
-      expect((terminal as JobFailure).error, isA<DownloadError>());
-      expect(repo.rows['jb3']!['status'], 'error');
-      for (var i = 0; i < 3; i++) {
-        expect(_slot(batchRepo, i)['status'], 'error', reason: 'slot $i');
-        expect(_slot(batchRepo, i)['error_code'], 'download_failed');
-      }
-      expect(nodeRepo.patches, isEmpty, reason: '全败不 patch 主图');
-      svc.dispose();
+      downloads.onSecond = first.dispose;
+      final handle = await first.submit(_task(jobId: 'paid', batchSize: 2));
+      expect((await handle.done as JobFailure).error.code, InkErrorCode.cancelledOnExit);
+      await pumpEventQueue();
+      recoverPaidRow();
+      expect(nodeRepo.patches, isEmpty);
+      final next = launch(_FakeProvider(providerId: 'fake', pollSequence: const [
+        JobStatus.failure(error: ProviderError(code: InkErrorCode.providerInvalidResponse)),
+      ]), downloads);
+      await next.init();
+      final registry = _Registry();
+      await GenerationJobTracker(
+        nodes: nodeRepo, batchResults: batchRepo, jobsRegistry: registry,
+      ).track(next.resume().single.$2, canvasId: 'canvas-1', projectId: 'proj-1',
+          resultNodeId: _kNode, providerId: 'fake', sourceNodeId: 's', batchSize: 2);
+      expect((registry.last as JobFailed).error.code, InkErrorCode.providerInvalidResponse);
+      expect(repo.rows['paid']!['status'], 'error');
+      expect(_slot(batchRepo, 0)['status'], 'success');
+      expect(_slot(batchRepo, 1)['status'], 'error');
+      expect(nodeRepo.deleted, isEmpty);
+      expect(fileResolver.resolve(projectId: 'proj-1', canvasId: 'canvas-1',
+          relativePath: 'images/paid-0.png').readAsBytesSync(), [1, 2, 3]);
     });
 
     test('URL 数 < batchSize → 缺失 slot 收敛 error，job 仍 success', () async {

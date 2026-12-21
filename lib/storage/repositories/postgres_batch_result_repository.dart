@@ -2,6 +2,7 @@
 import 'package:postgres/postgres.dart';
 
 import '../../core/constants/job_statuses.dart';
+import '../../core/db/columns.dart';
 import '../../core/interfaces/batch_result_repository.dart';
 import '../base_repository.dart';
 
@@ -106,9 +107,14 @@ class PostgresBatchResultRepository
         setParts.add('$k = @$p');
         params[p] = v;
       });
+      // 查槽位与回写之间可能已有另一轮成功。
+      final guardSuccess = patch[BatchResultCol.status] == SlotStatuses.error
+          ? " AND status <> '${SlotStatuses.success}'"
+          : '';
       final r = await session.execute(
         Sql.named(
-          'UPDATE batch_results SET ${setParts.join(', ')} WHERE id = @id',
+          'UPDATE batch_results SET ${setParts.join(', ')} '
+          'WHERE id = @id$guardSuccess',
         ),
         parameters: params,
       );

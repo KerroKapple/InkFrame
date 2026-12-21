@@ -22,6 +22,7 @@ enum InkErrorCode {
   modelRefusal('model_refusal'),
   outputTruncated('output_truncated'),
   downloadFailed('download_failed'),
+  remoteResultPending('remote_result_pending'),
   localIOError('local_io_error'),
   cancelledByUser('cancelled_by_user'),
   cancelledOnExit('cancelled_on_exit'),
@@ -57,6 +58,7 @@ const Map<InkErrorCode, String> kInkErrorMessageKeys = <InkErrorCode, String>{
   InkErrorCode.modelRefusal: 'errorModelRefusal',
   InkErrorCode.outputTruncated: 'errorOutputTruncated',
   InkErrorCode.downloadFailed: 'errorDownloadFailed',
+  InkErrorCode.remoteResultPending: 'errorRemoteResultPending',
   InkErrorCode.localIOError: 'errorLocalIO',
   InkErrorCode.cancelledByUser: 'errorCancelled',
   InkErrorCode.cancelledOnExit: 'errorCancelledOnExit',
@@ -172,6 +174,12 @@ final class DownloadError extends InkError {
     super.cause,
     super.stackTrace,
   }) : super(code: InkErrorCode.downloadFailed);
+}
+
+/// 本次取回失败，保留远端任务供下次启动续轮。
+final class RemoteResultPendingError extends InkError {
+  const RemoteResultPendingError({required InkError cause})
+      : super(code: InkErrorCode.remoteResultPending, cause: cause);
 }
 
 /// 本地 I/O（磁盘满、权限拒绝、路径不存在）。

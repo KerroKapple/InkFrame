@@ -24,7 +24,7 @@ services/toast_service       轻提示
 3. 组装 `fullPrompt`（`prompt_assembler`）+ 解析 data 入连线的参考图/首尾帧
 4. **单事务**预建 result 节点 + `jobs` 表行（batch_size>1 时同事务预建 `batch_results` slot 占位行；任一失败整体回滚）
 5. 组 `GenerationTask` → `JobQueueService.submit` → 拿 `JobHandle`
-6. **fire-and-forget**：立即返回 jobId；后台 `GenerationJobTracker.track` 监听 `handle.status` 推进 `JobsRegistry`（queued→running→succeeded/failed/cancelled），失败时 `softDelete` 孤儿 result，退出暂停时保留节点
+6. **fire-and-forget**：立即返回 jobId；后台 `GenerationJobTracker.track` 监听 `handle.status` 推进 `JobsRegistry`（queued→running→succeeded/failed/cancelled），失败或用户取消时只软删没有产物的空节点。退出暂停或本次取回失败（`remote_result_pending`）时保留节点供下次启动续轮
 7. **批量写侧闭环**（batch_size>1）：JobQueue 注入 `BatchResultRepository?`，逐 slot 落终态（success→`output_url` / error→`error_code`），首张成功图作结果节点主图 `image_url`；**取消/失败保留已 success 的 slot**（部分成功拍板：≥1 成即 job success，见 ADR-0008 修订记录 / ARCHITECTURE §5.1）
 
 ## 两个状态模型（务必分清，ADR-0008）

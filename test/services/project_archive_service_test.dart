@@ -100,6 +100,8 @@ void main() {
         .createSync(recursive: true);
     File('${temp.path}/root/projects/p1/canvases/c1/images/a.png')
         .writeAsBytesSync(<int>[1, 2, 3]);
+    File('${temp.path}/root/projects/p1/canvases/c1/images/x.download.partial')
+        .writeAsBytesSync([9]);
     Directory('${temp.path}/root/projects/p1/exports')
         .createSync(recursive: true);
     File('${temp.path}/root/projects/p1/exports/out.mp4')
@@ -119,6 +121,7 @@ void main() {
         'files/exports/out.mp4',
       }),
     );
+    expect(names.any((n) => n.endsWith('.download.partial')), isFalse);
     expect(names.any((n) => n.contains('\\')), isFalse);
     expect(entryBytes(archive, 'files/canvases/c1/images/a.png'),
         <int>[1, 2, 3]);

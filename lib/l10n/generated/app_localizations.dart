@@ -194,6 +194,12 @@ abstract class AppLocalizations {
   /// **'The generated file couldn\'t be downloaded. Check your connection and retry.'**
   String get errorDownloadFailed;
 
+  /// No description provided for @errorRemoteResultPending.
+  ///
+  /// In en, this message translates to:
+  /// **'We could not fetch the result this time. We will try again the next time the app starts.'**
+  String get errorRemoteResultPending;
+
   /// No description provided for @errorLocalIO.
   ///
   /// In en, this message translates to:

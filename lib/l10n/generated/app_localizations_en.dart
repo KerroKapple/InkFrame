@@ -69,6 +69,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The generated file couldn\'t be downloaded. Check your connection and retry.';
 
   @override
+  String get errorRemoteResultPending =>
+      'We could not fetch the result this time. We will try again the next time the app starts.';
+
+  @override
   String get errorLocalIO =>
       'Local disk I/O error. Check space and permissions.';
 

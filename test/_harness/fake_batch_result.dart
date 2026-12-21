@@ -72,6 +72,7 @@ class FakeBatchResultRepo implements BatchResultRepository {
   Future<int> update(String id, Map<String, Object?> patch) async {
     final r = rows[id];
     if (r == null) return 0;
+    if (r['status'] == 'success' && patch['status'] == 'error') return 0;
     rows[id] = <String, Object?>{...r, ...patch};
     return 1;
   }

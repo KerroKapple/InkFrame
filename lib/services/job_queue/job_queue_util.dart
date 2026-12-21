@@ -1,6 +1,8 @@
 // JobQueue 共享内件（LB-03）：日志 module 常量、纯裁决谓词、运行态值对象。
 import 'dart:async';
+import 'dart:math';
 
+import '../../core/errors/ink_error.dart';
 import '../../core/interfaces/generation_provider.dart';
 import '../../core/interfaces/job_media_persister.dart';
 import '../../core/interfaces/job_repository.dart';
@@ -20,12 +22,73 @@ String truncate(String s, int max) => s.length <= max ? s : s.substring(0, max);
 bool lostToCancel({required int? rows, required bool cancelled}) =>
     cancelled && (rows == null || rows == 0);
 
+bool isRemoteJobId(String? id) => id != null && !id.startsWith('local://');
+
+bool canDeferFetch(InkError error) =>
+    error.retryable ||
+    error.code == InkErrorCode.invalidKey ||
+    error.code == InkErrorCode.localIOError ||
+    error.code == InkErrorCode.pollTimeout;
+
+/// 轮询和重新取下载链接共享退避与截止时间。
+class PollBackoff {
+  PollBackoff(
+    this._interval,
+    this.maximum,
+    this.multiplier,
+    this.random,
+    Duration timeout,
+  ) : deadline = DateTime.now().add(timeout);
+
+  Duration _interval;
+  final Duration maximum;
+  final double multiplier;
+  final Random random;
+  final DateTime deadline;
+
+  bool get expired => !DateTime.now().isBefore(deadline);
+
+  Future<void> wait(RunningJob running) {
+    // ±20% 抖动；取消和退出可唤醒等待。
+    final jitter = 1.0 + (random.nextDouble() - 0.5) * 0.4;
+    final nextMs = (_interval.inMilliseconds * multiplier * jitter).round();
+    _interval = Duration(milliseconds: nextMs.clamp(0, maximum.inMilliseconds));
+    final remaining = deadline.difference(DateTime.now());
+    if (_interval < remaining) return running.sleep(_interval);
+    // Timer 按毫秒截断，不能在截止前提前唤醒再发一次请求。
+    return running.sleep(Duration(milliseconds: remaining.inMilliseconds + 1));
+  }
+}
+
+class PendingJob {
+  PendingJob(this.task, this.handle, this.remoteId);
+  final String? remoteId;
+  final GenerationTask task;
+  final JobHandleImpl handle;
+  bool cancelled = false;
+}
+
+void validateBatchOutput(GenerationTask task, bool hasInline, List<String> urls) {
+  if (task.batchSize > 1 && !hasInline && urls.isEmpty) {
+    throw ProviderError(
+      code: InkErrorCode.providerInvalidResponse,
+      extra: {
+        'provider_id': task.providerId,
+        'job_id': task.jobId,
+        'reason': 'batch_zero_outputs',
+      },
+    );
+  }
+}
+
 /// 运行中的任务：provider 句柄 + 取消位 + 可中断退避睡眠句柄。
 class RunningJob implements CancelSignal {
   RunningJob({required this.provider, required this.handle});
   final Submittable provider;
   final JobHandleImpl handle;
   String? providerJobId;
+  @override
+  bool get canResume => isRemoteJobId(providerJobId);
   @override
   bool cancelled = false;
   @override

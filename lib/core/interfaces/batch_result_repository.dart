@@ -19,6 +19,7 @@ abstract class BatchResultRepository {
   /// 行内附 join 派生列 canvas_id / project_id，created_at DESC。
   Future<List<Map<String, Object?>>> listSuccessByProject(String projectId);
 
+  /// 迟到的错误不能覆盖已成功的槽位，跳过时返回 0。
   Future<int> update(String id, Map<String, Object?> patch);
 
   /// 单 job 收敛：该 job 下仍 generating 态的 slot 一次性置 [toStatus]

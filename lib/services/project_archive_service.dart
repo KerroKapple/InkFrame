@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import '../core/errors/ink_error.dart';
 import '../core/interfaces/project_archive_reader.dart';
 import '../core/interfaces/project_archive_service.dart';
+import '../core/interfaces/video_download_service.dart' show kDownloadPartialSuffix;
 import '../core/logging/logger_service.dart';
 import '../core/paths/app_paths.dart';
 import '../storage/migrations/app_migrations.dart';
@@ -143,6 +144,7 @@ class ZipProjectArchiveService implements ProjectArchiveService {
             .listSync(recursive: true, followLinks: false)
             .whereType<File>()
             .where((f) {
+              if (f.path.endsWith(kDownloadPartialSuffix)) return false;
               final String abs = p.canonicalize(f.path);
               return abs != targetAbs && abs != partialAbs;
             })

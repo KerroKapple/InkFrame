@@ -32,6 +32,8 @@ InkError _errorFor(InkErrorCode code) => switch (code) {
       InkErrorCode.modelRefusal => const RefusalError(),
       InkErrorCode.unresolvedInput => const UnresolvedInputError(),
       InkErrorCode.downloadFailed => const DownloadError(),
+      InkErrorCode.remoteResultPending =>
+        const RemoteResultPendingError(cause: DownloadError()),
       InkErrorCode.localIOError => const LocalIOError(),
       InkErrorCode.cancelledByUser => const CancelledError.byUser(),
       InkErrorCode.cancelledOnExit => const CancelledError.onExit(),

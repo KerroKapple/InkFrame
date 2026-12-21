@@ -20,6 +20,9 @@ import '../../_harness/fake_batch_result.dart';
 import '../../_harness/fake_repositories.dart';
 
 class _Cancel implements CancelSignal {
+  @override
+  bool get canResume => false;
+
   _Cancel(this.cancelled);
   @override
   bool cancelled;
@@ -179,6 +182,32 @@ void main() {
   });
 
   group('inlineBytes 批量', () {
+    test('已有成功图片不重写，主图沿用原路径和尺寸', () async {
+      final id = await seedResultNode();
+      final first = await batch.create(
+          nodeId: id, jobId: 'j1', slotIndex: 0, status: 'success');
+      await batch.update(first, {'output_url': 'images/saved.png'});
+      await batch.create(
+          nodeId: id, jobId: 'j1', slotIndex: 1, status: 'generating');
+      final file = resolver.resolve(
+          projectId: 'p', canvasId: 'c', relativePath: 'images/saved.png');
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(_png(20, 10));
+
+      final err = await persister().persistInlineBytes(
+        task(resultNodeId: id, batchSize: 2),
+        <dynamic>[_png(1, 1), _png(2, 2)],
+        _Cancel(false),
+      );
+
+      expect(err, isNull);
+      expect(typeConfigOf(id)['image_url'], 'images/saved.png');
+      expect(typeConfigOf(id)['width'], 20);
+      expect((await batch.findById(first))!['output_url'], 'images/saved.png');
+      expect((await batch.findBySlot(id, 1))!['width'], 2);
+      expect(file.parent.listSync(), hasLength(2));
+    });
+
     test('逐 slot 各记各的尺寸；主图取首张', () async {
       final id = await seedResultNode();
       for (var i = 0; i < 2; i++) {

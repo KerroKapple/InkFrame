@@ -6,6 +6,8 @@ import '../models/generation_task.dart';
 
 /// 用户取消要收敛槽位，退出暂停则停止回写。
 abstract class CancelSignal {
+  /// 有远端任务时保留取回失败的槽位。
+  bool get canResume;
   bool get cancelled;
   bool get suspended;
 }
@@ -21,7 +23,7 @@ abstract class JobMediaPersister {
     CancelSignal running,
   );
 
-  /// 异步 Provider remoteUrls 下载落盘（batchSize>1 走逐 slot 部分成功语义）。
+  /// 异步产物逐槽下载。远端任务有未取回的文件就返回错误。
   Future<InkError?> persistRemoteUrls(
     GenerationTask task,
     List<String> remoteUrls,

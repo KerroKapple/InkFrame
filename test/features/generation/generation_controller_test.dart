@@ -924,6 +924,28 @@ void main() {
     },
   );
 
+  for (final urlKey in ['image_url', 'video_url']) {
+    for (final cancel in [false, true]) {
+      test('已有 $urlKey 时保留节点，取消=$cancel', () async {
+        final cfg = await seedConfigNode();
+        await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+        final done = Completer<JobStatus>();
+        queue.manualDone = done;
+        await buildCtrl().submitFromConfigNode(cfg);
+        final id = nodes.creates.first['id'] as String;
+        nodes.rows[id]!['type_config'] = {'image_url': '', urlKey: 'saved'};
+        done.complete(JobStatus.failure(
+          error: cancel
+              ? const CancelledError.byUser()
+              : const ProviderError(code: InkErrorCode.invalidParameter),
+        ));
+        await pumpEventQueue();
+        expect(nodes.softDeleted, isEmpty);
+        expect(jobsRegistry.events.last, cancel ? isA<JobCancelled>() : isA<JobFailed>());
+      });
+    }
+  }
+
   test('退出暂停不删除结果节点，也不发布终态卡片', () async {
     final cfg = await seedConfigNode();
     await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');

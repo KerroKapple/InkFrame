@@ -69,6 +69,7 @@ String _l10nByMessageKey(AppLocalizations l, String messageKey) {
     'errorModelRefusal' => l.errorModelRefusal,
     'errorOutputTruncated' => l.errorOutputTruncated,
     'errorDownloadFailed' => l.errorDownloadFailed,
+    'errorRemoteResultPending' => l.errorRemoteResultPending,
     'errorLocalIO' => l.errorLocalIO,
     'errorCancelled' => l.errorCancelled,
     'errorCancelledOnExit' => l.errorCancelledOnExit,

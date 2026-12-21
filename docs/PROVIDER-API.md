@@ -13,7 +13,7 @@
 3. [ProviderCapabilities 能力声明](#3-providercapabilities-能力声明)
 4. [CostModel 计费口径](#4-costmodel-计费口径)
 5. [生命周期契约（submit / poll / cancel）](#5-生命周期契约submit--poll--cancel)
-6. [错误契约（InkError ↔ 15 错误码）](#6-错误契约inkerror--15-错误码)
+6. [错误契约（InkError ↔ 18 错误码）](#6-错误契约inkerror--18-错误码)
 7. [限流契约（Per-Provider Token Bucket）](#7-限流契约per-provider-token-bucket)
 8. [产物下载契约](#8-产物下载契约)
 9. [已实现 Provider 差异矩阵](#9-已实现-provider-差异矩阵)
@@ -194,8 +194,8 @@ polling / success / error / cancelled / timeout，见 `lib/storage/schema/001_in
 | `submitted` | 开始调用 `submit()`，返回后另存 `remote_task_id` | JobQueueService |
 | `polling` | 进入轮询循环；每次 `poll()` 返回 inProgress 不改状态 | JobQueueService 驱动 |
 | `success` | `poll()` 返回 success **且** 产物下载成功 | 下载阶段闭环后才写 |
-| `error` | 任意阶段抛 `InkError` 且重试耗尽 | JobQueueService |
-| `timeout` | 轮询超过 pollTimeout | JobQueueService |
+| `error` | 提交失败或不可恢复的任务错误 | JobQueueService |
+| `timeout` | 无法续轮的任务超过 pollTimeout | JobQueueService |
 | `cancelled` | 任意非终态被取消；`error_code=cancelled_by_user`（用户显式取消）或 `cancelled_on_exit`（退出或启动时回收无法续轮的任务） | JobQueueService |
 
 ### 5.2 submit() 契约
@@ -207,6 +207,7 @@ polling / success / error / cancelled / timeout，见 `lib/storage/schema/001_in
 ### 5.3 poll() 契约
 
 - **跨进程续轮**（[ADR-0017](adr/0017-resume-remote-jobs-on-restart.md)）启动或整库还原后，队列对 `submitted` / `polling` 中已有非 `local://` 远端 ID 的任务直接调用 `poll(id)`。项目、画布、结果节点须在世，服务商须仍已注册且实现 `Pollable`。不再调用 `submit()`。轮询超时从本次取得并发槽开始重新计算。
+- **失败与暂停**　服务商明确判定任务失败或不存在时返回 `JobStatus.failure`，即使错误码为 `provider_5xx` 也按终态处理。内容违规和参数错误同样终结任务。轮询抛出的密钥错误、本地读写错误、网络故障、429 或 5xx，以及轮询超时和下载重试耗尽，只让远端任务的本次句柄以 `remote_result_pending` 结束。任务保持在途，未完成的槽位和结果节点保留至下次启动。
 - **单次调用**：一次 HTTP 请求 → 一个 `JobStatus`；**禁止**在 `poll()` 内 loop
 - **退避由上层**：`pollInitialInterval = 3s`, `pollBackoffMultiplier = 2.0`, `pollMaxInterval = 30s`（含随机 jitter）, `pollTimeout = 30min`——均为 `InMemoryJobQueueService` 构造参数默认值（见 `lib/services/job_queue_service.dart`），Provider 可经 `capabilities.pollInterval` / `capabilities.pollTimeout` 覆盖
 - **阶段性信号**：`JobStatus.inProgress(progress: 0.0-1.0)` 允许；Provider 不返回进度就填 0
@@ -251,13 +252,13 @@ if (s case JobSuccess(:final inlineBytes, :final remoteUrls)) {
 
 ---
 
-## 6. 错误契约（InkError ↔ 15 错误码）
+## 6. 错误契约（InkError ↔ 18 错误码）
 
 **唯一事实源**：`lib/core/errors/ink_error.dart` 的 `sealed class InkError`。所有 Provider 抛出的错误必须是 `InkError` 子类，不得裸 `Exception`。
 
-### 6.1 15 错误码映射
+### 6.1 18 错误码映射
 
-错误按域拆为 6 个 sealed 子类，code 经构造参数传入（子类构造器内 assert 限定合法 code 集合），而非每个 code 一个命名构造器：
+错误按域划分。表中的可重试指本次执行期间允许重试。
 
 | code (`InkErrorCode.wire`) | 实际构造方式 | 可重试 | 典型触发 |
 |---|---|---|---|
@@ -272,6 +273,9 @@ if (s case JobSuccess(:final inlineBytes, :final remoteUrls)) {
 | `network_timeout` | `NetworkError(code: InkErrorCode.networkTimeout)` | ✅ | 连接/读写超时 |
 | `network_offline` | `NetworkError(code: InkErrorCode.networkOffline)` | ✅ | 本机离线 / TLS |
 | `download_failed` | `DownloadError()` | ✅ | 产物下载失败 |
+| `remote_result_pending` | `RemoteResultPendingError(cause: e)` | ❌ | 队列下次启动再取回 |
+| `model_refusal` | `RefusalError()` | ❌ | 模型拒答 |
+| `output_truncated` | `ProviderError(code: InkErrorCode.outputTruncated)` | ❌ | 输出被截断 |
 | `local_io_error` | `LocalIOError()` | ❌ | 磁盘满/权限 |
 | `cancelled_by_user` | `CancelledError.byUser()` | — | 用户取消 |
 | `cancelled_on_exit` | `CancelledError.onExit()` | — | app 退出 |
@@ -287,7 +291,7 @@ network_timeout / network_offline / provider_5xx / provider_busy / download_fail
 
 **其他一律不重试**。白名单的唯一事实源是 `lib/core/errors/ink_error.dart` 顶层 `_retryable` 表，消费侧只读 `InkError.retryable`，禁止散落 switch。
 
-> **Planned**：JobQueueService 侧的自动重试调度（次数上限 + 指数退避）尚未实现。轮询时抛出的可重试错误在本次超时期限内退避重试，终态失败不会自动重新提交。
+轮询时抛出的可重试错误在本次超时期限内退避重试，终态失败不会自动重新提交。
 
 ### 6.3 映射规则（HTTP → InkError）
 
@@ -354,16 +358,9 @@ class ProviderRateLimiter {
 
 生成成功后的 CDN URL 处理与生成流程**解耦**，由 `JobQueueService` 编排：远端 URL 经 `VideoDownloadService`（`lib/core/interfaces/video_download_service.dart`，实现 `lib/services/dio_video_download_service.dart`）落盘，同步 inlineBytes 经 `FileResolverService` 落盘——都不在 Provider 层做。
 
-```
-polling ─success─► downloading ──► local_ready (node.status = success)
-                      │
-                      └─ HTTP 失败 ─► node.status = error
-                                     jobs.error_code = 'download_failed'
-                                     jobs.parameters.remote_url 保留
-                                     UI 提供"重试"入口
-```
+下载失败且可重试时，队列退避后重新调用 `poll(id)` 取得新链接。每次启动最多下载三轮，共用轮询截止时间，用户取消或退出会中断等待。批量任务跳过已成功且文件仍在的槽位，剩余下载失败时保留已完成的槽位。队列不重新提交生成请求。
 
-> **Planned**：下载失败的自动重试 + 断点续传尚未实现。
+下载先写目标目录中的独立 `.download.partial` 文件，校验通过后改名替换目标。失败只删除本次临时文件。项目导出和孤儿扫描都跳过这些临时文件。
 
 **Provider 层**只需要：
 
@@ -430,7 +427,7 @@ polling ─success─► downloading ──► local_ready (node.status = succes
 - [ ] **Step 4 · 实现 `validateApiKey`**：用最轻量端点，禁止消耗生成配额
 - [ ] **Step 5 · 实现 `submit`**：内置 `await rateLimiter.acquire()`，参数验证用 `capabilities` 字段
 - [ ] **Step 6 · 实现 `poll`**：单次请求；退避参数不能覆盖全局默认（如需覆盖，改 `capabilities.pollInterval`）
-- [ ] **Step 7 · 错误映射**：所有 `DioException` 经 `mapDioError(e, providerId: ...)`（`lib/providers/dio_error_mapper.dart`），所有业务错误码映射到 §6.1 全码表（15 码）
+- [ ] **Step 7 · 错误映射**：所有 `DioException` 经 `mapDioError(e, providerId: ...)`（`lib/providers/dio_error_mapper.dart`），所有业务错误码映射到 §6.1 全码表（18 码）
 - [ ] **Step 8 · 注册到 DI**：`lib/core/di/providers.dart` 加 `provider_id → factory` 映射，`ProviderRegistry` 扫描生效
 - [ ] **Step 9 · 测试三件套**：FakeProvider 单测 + 错误矩阵测试 + fixture 回放 E2E（见 §12）
 
@@ -462,7 +459,7 @@ lib/
 │   │   ├── provider_protocol_template.dart # 协议模板白名单 const + 派生函数（§13.2）
 │   │   └── provider_quota.dart            # freezed（配额展示模型，暂无消费方）
 │   └── errors/
-│       └── ink_error.dart                 # sealed hierarchy + InkErrorCode 15 码
+│       └── ink_error.dart                 # sealed hierarchy + InkErrorCode 18 码
 ├── services/
 │   └── custom_providers_file_service.dart # custom_providers.json 读取/校验/兜底（§13.1）
 ├── providers/
@@ -514,7 +511,7 @@ lib/
 - 契约用例对每个真实 Provider 验证：
   - `submit()` → `JobId` 非空
   - `poll()` 直到 `success` / `failure` 的状态序列合法
-  - 错误码在 §6.1 的 15 码白名单内
+  - 错误码在 §6.1 的 18 码白名单内
   - `validateApiKey()` 三种结果（valid / invalid / networkError）齐全
 
 ### 12.3 Fixture 目录（实际布局）

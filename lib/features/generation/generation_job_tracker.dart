@@ -76,12 +76,10 @@ class GenerationJobTracker {
       } else if (status is JobFailure) {
         // 队列已释放，保留现场交给下次启动。
         if (status.error.code == InkErrorCode.cancelledOnExit) return;
+        if (status.error.code != InkErrorCode.remoteResultPending) {
+          await _deleteIfEmpty(resultNodeId, batchSize);
+        }
         if (status.error is CancelledError) {
-          // 取消保留语义：批量下已有 success slot 的结果节点不软删。
-          final keep = batchSize > 1 && await _hasSuccessSlot(resultNodeId);
-          if (!keep) {
-            await nodes.softDelete(resultNodeId);
-          }
           jobsRegistry.upsert(
             JobState.cancelled(
               jobId: handle.jobId,
@@ -93,7 +91,6 @@ class GenerationJobTracker {
             ),
           );
         } else {
-          await nodes.softDelete(resultNodeId);
           logger?.error(
             _logModule,
             'job failed',
@@ -147,22 +144,32 @@ class GenerationJobTracker {
     final row = await nodes.findById(resultNodeId);
     final tc = row?[NodeCol.typeConfig];
     if (tc is! Map) return '';
-    return (tc['image_url'] ?? tc['video_url'] ?? '').toString();
+    for (final key in ['image_url', 'video_url']) {
+      final path = tc[key];
+      if (path is String && path.trim().isNotEmpty) return path;
+    }
+    return '';
   }
 
-  /// 取消收敛时判定 result 节点下是否已有 success slot。
-  /// 查询失败按「有」处理——宁保留节点，也不误删用户已见的成功产物。
-  Future<bool> _hasSuccessSlot(String resultNodeId) async {
+  // 查询失败时保留节点，清理失败不覆盖任务原有的错误。
+  Future<void> _deleteIfEmpty(String id, int batchSize) async {
     try {
-      final slots = await batchResults.listByNode(resultNodeId);
-      return slots.any((r) => r[BatchResultCol.status] == SlotStatuses.success);
+      if ((await _readArtifactPath(id)).isNotEmpty) return;
+      final slots = await batchResults.listByNode(id);
+      if (slots.any((r) => r[BatchResultCol.status] == SlotStatuses.success)) {
+        return;
+      }
+      await nodes.softDelete(id);
     } on InkError catch (e) {
       logger?.warn(
         _logModule,
-        'batch slot lookup failed; keeping result node (swallowed)',
-        extra: {'result_node_id': resultNodeId, 'reason': e.toString()},
+        'result cleanup failed; keeping node',
+        extra: {
+          'result_node_id': id,
+          'batch_size': batchSize,
+          'error_code': e.code.wire,
+        },
       );
-      return true;
     }
   }
 }

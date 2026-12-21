@@ -6,6 +6,7 @@
 // 复用 job_queue_service_test.dart 的核心 fakes（FakeJobRepository /
 // FakeNodeRepository）；此处 inline 精简版，避免跨文件 import 私有类型。
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -341,7 +342,7 @@ void main() {
       svc.dispose();
     });
 
-    test('downloader 抛 VideoDownloadError → JobFailure(downloadFailed)',
+    test('下载失败三次，保留任务和下载错误原因',
         () async {
       final provider = _FakeProvider(
         providerId: 'fake',
@@ -369,12 +370,51 @@ void main() {
 
       expect(terminal, isA<JobFailure>());
       // ME-05：产物下载失败属 DownloadError（可重试），不是 provider 5xx
-      expect((terminal as JobFailure).error, isA<DownloadError>());
-      expect(terminal.error.code, InkErrorCode.downloadFailed);
-      expect(repo.rows['jerr']!['status'], 'error');
-      expect(repo.rows['jerr']!['error_code'], 'download_failed');
+      expect((terminal as JobFailure).error.cause, isA<DownloadError>());
+      expect(terminal.error.code, InkErrorCode.remoteResultPending);
+      expect(provider._pollCalls, 3);
+      expect(repo.rows['jerr']!['status'], 'submitted');
+      expect(repo.rows['jerr']!['error_code'], isNull);
       svc.dispose();
     });
+
+    for (final stop in ['cancel', 'suspend', 'deadline']) {
+      test('下载退避期间 $stop 不再取链接', () async {
+        final provider = _FakeProvider(providerId: 'fake', pollSequence: const [
+          JobStatus.success(remoteUrls: ['expired']),
+        ]);
+        final repo = _FakeJobRepo()..seedPending('retry');
+        final downloader = _FailingDownloader();
+        final queue = InMemoryJobQueueService(
+          registry: CachingProviderRegistry({'fake': () => provider}),
+          repo: repo,
+          nodeRepo: _FakeNodeRepo(),
+          fileResolver: fileResolver,
+          videoDownloader: downloader,
+          pollInitialInterval: const Duration(seconds: 30),
+          pollTimeout: stop == 'deadline'
+              ? const Duration(milliseconds: 150)
+              : const Duration(minutes: 1),
+        );
+        addTearDown(queue.dispose);
+        final handle = await queue.submit(
+          _task(jobId: 'retry', mode: GenerationMode.textToVideo),
+        );
+        await downloader.started.future;
+        await pumpEventQueue();
+        if (stop == 'cancel') await queue.cancel('retry');
+        if (stop == 'suspend') queue.dispose();
+        final terminal = await handle.done.timeout(const Duration(seconds: 3));
+        expect((terminal as JobFailure).error.code, switch (stop) {
+          'cancel' => InkErrorCode.cancelledByUser,
+          'suspend' => InkErrorCode.cancelledOnExit,
+          _ => InkErrorCode.remoteResultPending,
+        });
+        expect(provider._pollCalls, 1);
+        expect(repo.rows['retry']!['status'],
+            stop == 'cancel' ? 'cancelled' : 'submitted');
+      });
+    }
 
     // ME-34：thumbnail 路径补测（成功补 thumbnail_url / 失败不阻断 success）
     test('video 模式 + thumbnailService：patch 含 thumbnail_url 且缩略图落盘',
@@ -607,11 +647,14 @@ class _FailingThumbnail implements ThumbnailService {
 }
 
 class _FailingDownloader implements VideoDownloadService {
+  final started = Completer<void>();
+
   @override
   Future<File> download({
     required String url,
     required File destination,
   }) async {
+    if (!started.isCompleted) started.complete();
     throw const VideoDownloadError(url: 'x', httpStatus: 404);
   }
 }

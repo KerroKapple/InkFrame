@@ -3,7 +3,6 @@
 // 依赖独立守卫跳过，保持拆分前的 per-dep 独立性）；全部未注入（纯内存）时用
 // [NullJobMediaPersister]（null-object，全 no-op），编排器对 _media 恒非空、不判空。
 import 'dart:io';
-import 'dart:math';
 
 import '../../core/constants/job_statuses.dart';
 import '../../core/db/columns.dart';
@@ -23,7 +22,7 @@ import 'job_queue_util.dart';
 /// 真实落盘器。所有媒体依赖均可空——每个方法只守卫自己实际用到的依赖：
 ///   - persistInlineBytes：fileResolver + nodeRepo
 ///   - persistRemoteUrls：fileResolver + nodeRepo + downloader
-///   - convergeSlots / convergeSlotsAfterTerminal / _updateSlot：batchResults
+///   - convergeSlots / convergeSlotsAfterTerminal / _persistBatch：batchResults
 /// 缺失即该路 no-op（返回 null / 直接 return），与拆分前逐依赖跳过语义逐字节一致。
 class JobMediaPersisterImpl implements JobMediaPersister {
   JobMediaPersisterImpl({
@@ -95,21 +94,6 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     }
   }
 
-  /// 按 (resultNodeId, slotIndex) 定位 slot 行并 patch；行缺失静默跳过。
-  Future<void> _updateSlot(
-    CancelSignal running,
-    String resultNodeId,
-    int slotIndex,
-    Map<String, Object?> patch,
-  ) async {
-    final repo = _batchResults;
-    if (repo == null) return;
-    final row = await repo.findBySlot(resultNodeId, slotIndex);
-    final id = row?[BatchResultCol.id];
-    if (id == null || running.suspended) return;
-    await repo.update(id.toString(), patch);
-  }
-
   /// XM-2：成功 slot 顺带落图片元数据。[size] 解析不出（非 PNG / 头部残缺）
   /// 或 [seed] 为空时**省略该键**，让列停在 NULL——写 0 会被下游当成真实尺寸。
   Map<String, Object?> _slotSuccessPatch(
@@ -120,6 +104,8 @@ class JobMediaPersisterImpl implements JobMediaPersister {
       <String, Object?>{
         BatchResultCol.status: SlotStatuses.success,
         BatchResultCol.outputUrl: relPath,
+        BatchResultCol.errorCode: null,
+        BatchResultCol.errorMessage: null,
         if (size != null) BatchResultCol.width: size.width,
         if (size != null) BatchResultCol.height: size.height,
         BatchResultCol.seed: ?seed,
@@ -192,15 +178,21 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     }
     // 批量：逐张写盘 + 逐 slot 落终态（部分成功语义）。
     if (task.batchSize > 1) {
-      return _persistInlineBytesBatch(
+      return _persistBatch(
         task,
-        bytesList,
         running,
         projectId: projectId,
         canvasId: canvasId,
         resultNodeId: resultNodeId,
         fileResolver: fileResolver,
         nodeRepo: nodeRepo,
+        count: bytesList.length,
+        write: (i, file) async {
+          await file.parent.create(recursive: true);
+          final bytes = bytesList[i] as List<int>;
+          await file.writeAsBytes(bytes);
+          return pngDimensions(bytes);
+        },
       );
     }
     try {
@@ -247,112 +239,6 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     }
   }
 
-  /// 批量 inlineBytes（batchSize>1，恒为图片）：逐张写 images/{jobId}-{i}.png，
-  /// 每张独立落 slot 终态；≥1 张成功 → 整体 success（首张成功图作主图 image_url），
-  /// 全败 → 返回最后一个错误（job 失败）。bytes 数 < batchSize 的缺失 slot 收敛 error。
-  /// 取消即中断：剩余张不再写盘，未完成 slot 收敛 cancelled（已成功的保留）。
-  Future<InkError?> _persistInlineBytesBatch(
-    GenerationTask task,
-    List<dynamic> bytesList,
-    CancelSignal running, {
-    required String projectId,
-    required String canvasId,
-    required String resultNodeId,
-    required FileResolverService fileResolver,
-    required NodeRepository nodeRepo,
-  }) async {
-    String? firstSuccessRel;
-    PngSize? firstSuccessSize;
-    InkError? lastError;
-    final count = min(bytesList.length, task.batchSize);
-    for (var i = 0; i < count; i++) {
-      // 每张写盘前看取消位：已取消则中断，剩余 slot 由下方统一收敛。
-      if (running.suspended) return null;
-      if (running.cancelled) break;
-      final relPath = 'images/${task.jobId}-$i.png';
-      InkError? slotError;
-      PngSize? size;
-      try {
-        final file = fileResolver.resolve(
-          projectId: projectId,
-          canvasId: canvasId,
-          relativePath: relPath,
-        );
-        await file.parent.create(recursive: true);
-        final bytes = bytesList[i] as List<int>;
-        await file.writeAsBytes(bytes);
-        size = pngDimensions(bytes); // XM-2：逐 slot 各记各的尺寸
-      } on FileSystemException catch (e) {
-        slotError = LocalIOError(
-          cause: e,
-          extra: {
-            'job_id': task.jobId,
-            'slot_index': i,
-            'reason': 'write_inline_bytes_failed',
-            'message': e.message,
-          },
-        );
-      } on PathSecurityError catch (e) {
-        slotError = LocalIOError(
-          cause: e,
-          extra: {
-            'job_id': task.jobId,
-            'slot_index': i,
-            'reason': 'unsafe_path',
-          },
-        );
-      }
-      if (running.suspended) return null;
-      if (slotError == null) {
-        await _updateSlot(running, resultNodeId, i,
-            _slotSuccessPatch(relPath, size: size, seed: task.seed));
-        if (firstSuccessRel == null) {
-          firstSuccessRel = relPath;
-          firstSuccessSize = size;
-        }
-      } else {
-        lastError = slotError;
-        _logger?.warn(kJobQueueLogModule, 'batch slot failed', extra: {
-          'job_id': task.jobId,
-          'slot_index': i,
-          'error_code': slotError.code.wire,
-        });
-        await _updateSlot(running, resultNodeId, i, _slotErrorPatch(slotError));
-      }
-    }
-    if (running.suspended) return null;
-    if (running.cancelled) {
-      // 取消中断：未完成 slot 收敛 cancelled；job 对外终态由 cancel 竞态裁决收口。
-      await convergeSlots(
-        task.jobId,
-        toStatus: SlotStatuses.cancelled,
-        errorCode: InkErrorCode.cancelledByUser.wire,
-      );
-    } else {
-      // Provider 返回张数不足 batchSize：缺失 slot 收敛 error，避免永久 generating。
-      await convergeSlots(
-        task.jobId,
-        toStatus: SlotStatuses.error,
-        errorCode: InkErrorCode.providerInvalidResponse.wire,
-      );
-    }
-    if (firstSuccessRel == null) {
-      return lastError ??
-          LocalIOError(
-            extra: <String, Object?>{
-              'job_id': task.jobId,
-              'reason': 'batch_no_outputs',
-            },
-          );
-    }
-    if (running.suspended) return null;
-    await nodeRepo.patchTypeConfig(resultNodeId, {
-      'image_url': firstSuccessRel,
-      ..._imageMetaPatch(firstSuccessSize, task.seed),
-    });
-    return null;
-  }
-
   // ---- remoteUrls 下载落盘 -------------------------------------------------
 
   /// T5-S3：把 Provider 返回的 remoteUrls 下载到本地，
@@ -394,16 +280,20 @@ class JobMediaPersisterImpl implements JobMediaPersister {
 
     // 批量（视频恒 batchSize=1，不走此分支）：逐 URL 下载 + 逐 slot 落终态。
     if (task.batchSize > 1) {
-      return _persistRemoteUrlsBatch(
+      return _persistBatch(
         task,
-        remoteUrls,
         running,
         projectId: projectId,
         canvasId: canvasId,
         resultNodeId: resultNodeId,
         fileResolver: fileResolver,
         nodeRepo: nodeRepo,
-        downloader: downloader,
+        count: remoteUrls.length,
+        write: (i, file) async {
+          await downloader.download(url: remoteUrls[i], destination: file);
+          if (running.suspended) return null;
+          return _probePngHeader(file, task.jobId);
+        },
       );
     }
 
@@ -509,41 +399,56 @@ class JobMediaPersisterImpl implements JobMediaPersister {
     }
   }
 
-  /// 批量 remoteUrls（batchSize>1，恒为图片）：逐 URL 下载到 images/{jobId}-{i}.png，
-  /// 每张独立落 slot 终态；≥1 张成功 → 整体 success（首张成功图作主图 image_url），
-  /// 全败 → 返回最后一个错误（job 失败）。URL 数 < batchSize 的缺失 slot 收敛 error。
-  /// 取消即中断：剩余 URL 不再下载，未完成 slot 收敛 cancelled（已成功的保留）。
-  Future<InkError?> _persistRemoteUrlsBatch(
+  /// 逐槽落盘，重试时按原索引补缺。首张成功图作主图。
+  Future<InkError?> _persistBatch(
     GenerationTask task,
-    List<String> remoteUrls,
     CancelSignal running, {
     required String projectId,
     required String canvasId,
     required String resultNodeId,
     required FileResolverService fileResolver,
     required NodeRepository nodeRepo,
-    required VideoDownloadService downloader,
+    required int count,
+    required Future<PngSize?> Function(int, File) write,
   }) async {
     String? firstSuccessRel;
     PngSize? firstSuccessSize;
     InkError? lastError;
-    final count = min(remoteUrls.length, task.batchSize);
-    for (var i = 0; i < count; i++) {
-      // 每张下载前看取消位：已取消则中断，剩余 slot 由下方统一收敛。
+    final repo = _batchResults;
+    for (var i = 0; i < task.batchSize; i++) {
       if (running.suspended) return null;
       if (running.cancelled) break;
+      final slot = await repo?.findBySlot(resultNodeId, i);
+      final id = slot?[BatchResultCol.id]?.toString();
+      final succeeded = slot?[BatchResultCol.status] == SlotStatuses.success;
+      final saved = slot?[BatchResultCol.outputUrl];
       final relPath = 'images/${task.jobId}-$i.png';
       InkError? slotError;
       PngSize? size;
       try {
+        if (succeeded && saved is String && saved.isNotEmpty) {
+          final existing = fileResolver.resolve(
+            projectId: projectId,
+            canvasId: canvasId,
+            relativePath: saved,
+          );
+          if (await existing.exists()) {
+            if (firstSuccessRel == null) {
+              firstSuccessRel = saved;
+              firstSuccessSize = await _probePngHeader(existing, task.jobId);
+            }
+            continue;
+          }
+        }
+        if (i >= count) continue;
+        if (running.suspended) return null;
+        if (running.cancelled) break;
         final file = fileResolver.resolve(
           projectId: projectId,
           canvasId: canvasId,
           relativePath: relPath,
         );
-        await downloader.download(url: remoteUrls[i], destination: file);
-        if (running.suspended) return null;
-        size = await _probePngHeader(file, task.jobId); // XM-2
+        size = await write(i, file);
       } on VideoDownloadError catch (e) {
         slotError = DownloadError(
           cause: e,
@@ -561,7 +466,7 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           extra: {
             'job_id': task.jobId,
             'slot_index': i,
-            'reason': 'write_remote_file_failed',
+            'reason': 'write_batch_file_failed',
             'message': e.message,
           },
         );
@@ -577,8 +482,12 @@ class JobMediaPersisterImpl implements JobMediaPersister {
       }
       if (running.suspended) return null;
       if (slotError == null) {
-        await _updateSlot(running, resultNodeId, i,
-            _slotSuccessPatch(relPath, size: size, seed: task.seed));
+        if (id != null) {
+          await repo?.update(
+            id,
+            _slotSuccessPatch(relPath, size: size, seed: task.seed),
+          );
+        }
         if (firstSuccessRel == null) {
           firstSuccessRel = relPath;
           firstSuccessSize = size;
@@ -590,7 +499,10 @@ class JobMediaPersisterImpl implements JobMediaPersister {
           'slot_index': i,
           'error_code': slotError.code.wire,
         });
-        await _updateSlot(running, resultNodeId, i, _slotErrorPatch(slotError));
+        // 可续轮的槽位留在 generating，补取失败也不能降级已成功的槽位。
+        if (!running.canResume && !succeeded && id != null) {
+          await repo?.update(id, _slotErrorPatch(slotError));
+        }
       }
     }
     if (running.suspended) return null;
@@ -601,13 +513,8 @@ class JobMediaPersisterImpl implements JobMediaPersister {
         toStatus: SlotStatuses.cancelled,
         errorCode: InkErrorCode.cancelledByUser.wire,
       );
-    } else {
-      // Provider 返回 URL 数不足 batchSize：缺失 slot 收敛 error，避免永久 generating。
-      await convergeSlots(
-        task.jobId,
-        toStatus: SlotStatuses.error,
-        errorCode: InkErrorCode.providerInvalidResponse.wire,
-      );
+    } else if (running.canResume && lastError != null) {
+      return lastError;
     }
     if (firstSuccessRel == null) {
       return lastError ??
@@ -624,6 +531,14 @@ class JobMediaPersisterImpl implements JobMediaPersister {
       'image_url': firstSuccessRel,
       ..._imageMetaPatch(firstSuccessSize, task.seed),
     });
+    if (!running.suspended && !running.cancelled && count < task.batchSize) {
+      // 服务商返回张数不足，只收敛仍在生成的槽位。
+      await convergeSlots(
+        task.jobId,
+        toStatus: SlotStatuses.error,
+        errorCode: InkErrorCode.providerInvalidResponse.wire,
+      );
+    }
     return null;
   }
 }

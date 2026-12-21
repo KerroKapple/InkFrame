@@ -29,6 +29,7 @@ class FakeProvider implements Submittable, Pollable, Cancellable, KeyValidatable
   FakeProvider({
     required String providerId,
     int maxConcurrentJobs = 2,
+    this.local = false,
     this.submitDelay = Duration.zero,
     this.submitError,
     this.pollSequence = const [],
@@ -66,6 +67,7 @@ class FakeProvider implements Submittable, Pollable, Cancellable, KeyValidatable
         );
 
   final ProviderCapabilities _capabilities;
+  final bool local;
   final Duration submitDelay;
   final InkError? submitError;
   final List<JobStatus> pollSequence;
@@ -96,7 +98,7 @@ class FakeProvider implements Submittable, Pollable, Cancellable, KeyValidatable
       currentRunning--;
       throw submitError!;
     }
-    return 'fake-${task.jobId}';
+    return local ? 'local://cache/${task.jobId}' : 'fake-${task.jobId}';
   }
 
   @override
@@ -972,6 +974,7 @@ void main() {
         () async {
       final fake = FakeProvider(
         providerId: 'fake',
+        local: true,
         pollSequence: [
           JobStatus.success(
             remoteUrls: const [],
@@ -1038,7 +1041,7 @@ void main() {
       svc.dispose();
     });
 
-    test('不可重试 InkError（invalidKey）→ 不重试直接 error', () async {
+    test('远端 invalidKey 不在本次重试，保留任务', () async {
       final fake = FakeProvider(
         providerId: 'fake',
         pollErrors: const [ProviderError(code: InkErrorCode.invalidKey)],
@@ -1050,9 +1053,9 @@ void main() {
       final terminal = await h.done.timeout(const Duration(seconds: 5));
 
       expect(terminal, isA<JobFailure>());
-      expect((terminal as JobFailure).error.code, InkErrorCode.invalidKey);
+      expect((terminal as JobFailure).error.code, InkErrorCode.remoteResultPending);
       expect(fake.pollCalls, 1);
-      expect(repo.rows['j1']!['status'], 'error');
+      expect(repo.rows['j1']!['status'], 'submitted');
       svc.dispose();
     });
 
@@ -1074,14 +1077,15 @@ void main() {
       final terminal = await h.done.timeout(const Duration(seconds: 2));
 
       expect(terminal, isA<JobFailure>());
-      expect((terminal as JobFailure).error.code, InkErrorCode.pollTimeout);
-      expect(repo.rows['j1']!['status'], 'timeout');
+      expect((terminal as JobFailure).error.code, InkErrorCode.remoteResultPending);
+      expect(repo.rows['j1']!['status'], 'polling');
       svc.dispose();
     });
 
     test('pollTimeout → JobFailure(pollTimeout) + 行落 timeout', () async {
       final fake = FakeProvider(
         providerId: 'fake',
+        local: true,
         pollSequence: const [JobStatus.inProgress(progress: 0.1)],
       );
       final repo = FakeJobRepository()..seedPending('j1');
