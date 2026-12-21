@@ -36,7 +36,7 @@ env:
 jobs:
   build-macos:
     name: build (macOS)
-    runs-on: macos-14 # Apple Silicon → 仅 arm64；x64 / universal 需另起 macos-13 matrix（后续）
+    runs-on: macos-15 # Apple Silicon，仅构建 arm64；macos-13 已退役，构建 x64 需另用 macos-15-intel
     env:
       PG_ARTIFACT_BASE_URL: ${{ vars.PG_ARTIFACT_BASE_URL }}
       INKFRAME_PG_PLATFORM: macos-arm64

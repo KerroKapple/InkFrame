@@ -15,18 +15,34 @@ abstract final class GenInputsKeys {
   static const String sources = 'sources';
   static const String characterIds = 'character_ids';
   static const String nodeId = 'node_id';
+  static const String sourceNodeId = 'source_node_id';
+  static const String resolvedResultId = 'resolved_result_id';
+  static const String resolvedPath = 'resolved_path';
   static const String role = 'role';
   static const String imageUrl = 'image_url';
   static const String text = 'text';
 }
 
-/// 一条 data 入边的源：源节点 id + 边的角色，外加生成那一刻源上的图（画布相对路径，原样）
-/// 或文本节点正文（正文为空取 label，与并进提示词的口径一致）。
+/// 旧来源保留画布相对路径或文本正文。解析后的图像另记产物 id 和项目相对路径。
 @immutable
 class GenInputSource {
-  const GenInputSource({required this.nodeId, required this.role, this.imageUrl, this.text});
+  const GenInputSource({required this.nodeId, required this.role, this.imageUrl, this.text})
+      : resolvedResultId = null,
+        resolvedPath = null;
+
+  const GenInputSource.resolved({
+    required String sourceNodeId,
+    required this.role,
+    required String this.resolvedResultId,
+    required String this.resolvedPath,
+  })  : nodeId = sourceNodeId,
+        imageUrl = null,
+        text = null;
 
   final String nodeId;
+  String get sourceNodeId => nodeId;
+  final String? resolvedResultId;
+  final String? resolvedPath;
 
   /// first_frame / last_frame / reference（edge.role，缺省 reference）。
   final String role;
@@ -35,22 +51,43 @@ class GenInputSource {
 
   /// null 字段不写。
   Map<String, Object?> toJson() => <String, Object?>{
-        GenInputsKeys.nodeId: nodeId,
+        if (resolvedResultId == null)
+          GenInputsKeys.nodeId: nodeId
+        else
+          GenInputsKeys.sourceNodeId: sourceNodeId,
         GenInputsKeys.role: role,
+        GenInputsKeys.resolvedResultId: ?resolvedResultId,
+        GenInputsKeys.resolvedPath: ?resolvedPath,
         GenInputsKeys.imageUrl: ?imageUrl,
         GenInputsKeys.text: ?text,
       };
 
-  /// 形状不对（不是 Map、node_id 不是非空字符串、role 不是字符串、image_url / text 有值却不是
-  /// 字符串）⇒ null，不抛。
+  /// 形状不对 ⇒ null，不抛。解析信息须成套，不能冒充旧来源。
   static GenInputSource? fromJson(Object? raw) {
     if (raw is! Map) return null;
-    final Object? nodeId = raw[GenInputsKeys.nodeId];
     final Object? role = raw[GenInputsKeys.role];
+    if (role is! String) return null;
+    if (raw.containsKey(GenInputsKeys.sourceNodeId) ||
+        raw.containsKey(GenInputsKeys.resolvedResultId) ||
+        raw.containsKey(GenInputsKeys.resolvedPath)) {
+      final Object? source = raw[GenInputsKeys.sourceNodeId];
+      final Object? result = raw[GenInputsKeys.resolvedResultId];
+      final Object? path = raw[GenInputsKeys.resolvedPath];
+      if (raw.containsKey(GenInputsKeys.nodeId)) return null;
+      if (source is! String || source.isEmpty) return null;
+      if (result is! String || result.isEmpty) return null;
+      if (path is! String || !_isCanvasPath(path)) return null;
+      return GenInputSource.resolved(
+        sourceNodeId: source,
+        role: role,
+        resolvedResultId: result,
+        resolvedPath: path,
+      );
+    }
+    final Object? nodeId = raw[GenInputsKeys.nodeId];
     final Object? imageUrl = raw[GenInputsKeys.imageUrl];
     final Object? text = raw[GenInputsKeys.text];
     if (nodeId is! String || nodeId.isEmpty) return null;
-    if (role is! String) return null;
     if (imageUrl != null && imageUrl is! String) return null;
     if (text != null && text is! String) return null;
     return GenInputSource(nodeId: nodeId, role: role, imageUrl: imageUrl as String?, text: text as String?);
@@ -62,21 +99,33 @@ class GenInputSource {
       other is GenInputSource &&
           other.nodeId == nodeId &&
           other.role == role &&
+          other.resolvedResultId == resolvedResultId &&
+          other.resolvedPath == resolvedPath &&
           other.imageUrl == imageUrl &&
           other.text == text;
 
   @override
-  int get hashCode => Object.hash(nodeId, role, imageUrl, text);
+  int get hashCode => Object.hash(nodeId, role, imageUrl, text, resolvedResultId, resolvedPath);
 
   @override
-  String toString() => 'GenInputSource($nodeId, $role, image_url: $imageUrl, text: $text)';
+  String toString() => resolvedResultId == null
+      ? 'GenInputSource($nodeId, $role, image_url: $imageUrl, text: $text)'
+      : 'GenInputSource(${toJson()})';
+}
+
+bool _isCanvasPath(String path) {
+  final parts = path.split('/');
+  return parts.length >= 3 &&
+      parts.first == 'canvases' &&
+      !path.contains(r'\') &&
+      parts.every((s) => s.isNotEmpty && s != '.' && s != '..');
 }
 
 /// [stripUnmappedGenInputs] 的结果：改写后的新 type_config + 剥掉了几处引用。
 typedef GenInputsRemap = ({Map<String, Object?> typeConfig, int dropped});
 
 /// 改写一份 type_config 里的 gen_inputs 与 pinned_result_id：
-///  - gen_inputs.sources[].node_id、gen_inputs.character_ids 全部映射得到 ⇒ 改写成新 id；
+///  - 快照里的源、产物、路径中的画布和角色全部映射得到 ⇒ 改写成新 id；
 ///    任一映射不到 / 形状不对 ⇒ 整个 gen_inputs 键删掉（= 没快照），dropped += 1。
 ///    只剥一条源会让快照「看起来完整」却少了一条输入，宁可当没快照、不标过期，也不误标；
 ///  - pinned_result_id 是非空字符串时：映射得到 ⇒ 改写；映射不到 ⇒ 删键，dropped += 1
@@ -88,6 +137,7 @@ GenInputsRemap stripUnmappedGenInputs(
   Map<String, Object?> typeConfig, {
   required String? Function(String oldNodeId) mapNode,
   required String? Function(String oldCharacterId) mapCharacter,
+  String? Function(String oldCanvasId)? mapCanvas,
 }) {
   final Map<String, Object?> out = Map<String, Object?>.of(typeConfig);
   var dropped = 0;
@@ -97,6 +147,7 @@ GenInputsRemap stripUnmappedGenInputs(
       out[TakeKeys.genInputs],
       mapNode: mapNode,
       mapCharacter: mapCharacter,
+      mapCanvas: mapCanvas,
     );
     if (remapped == null) {
       out.remove(TakeKeys.genInputs);
@@ -126,6 +177,7 @@ Map<String, Object?>? _remapSnapshot(
   Object? raw, {
   required String? Function(String oldNodeId) mapNode,
   required String? Function(String oldCharacterId) mapCharacter,
+  required String? Function(String oldCanvasId)? mapCanvas,
 }) {
   if (raw is! Map) return null;
   final Map<String, Object?> snapshot = <String, Object?>{
@@ -139,13 +191,25 @@ Map<String, Object?>? _remapSnapshot(
     if (item is! Map) return null;
     final GenInputSource? source = GenInputSource.fromJson(item);
     if (source == null) return null;
-    final String? mapped = mapNode(source.nodeId);
+    final String? mapped = mapNode(source.sourceNodeId);
     if (mapped == null) return null;
-    // 保留源上的其余键（以后加的字段不在导入时悄悄丢掉），只换 node_id。
-    remappedSources.add(<String, Object?>{
+    // 保留源上的其余键（以后加的字段不在导入时悄悄丢掉）。
+    final entry = <String, Object?>{
       for (final MapEntry<Object?, Object?> e in item.entries) e.key.toString(): e.value,
-      GenInputsKeys.nodeId: mapped,
-    });
+    };
+    if (source.resolvedResultId case final String resultId) {
+      final result = mapNode(resultId);
+      final parts = source.resolvedPath!.split('/');
+      final canvas = mapCanvas?.call(parts[1]);
+      if (result == null || canvas == null) return null;
+      parts[1] = canvas;
+      entry[GenInputsKeys.sourceNodeId] = mapped;
+      entry[GenInputsKeys.resolvedResultId] = result;
+      entry[GenInputsKeys.resolvedPath] = parts.join('/');
+    } else {
+      entry[GenInputsKeys.nodeId] = mapped;
+    }
+    remappedSources.add(entry);
   }
 
   final Object? characterIds = snapshot[GenInputsKeys.characterIds];

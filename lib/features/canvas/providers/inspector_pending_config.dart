@@ -15,11 +15,21 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/canvas_node.dart';
+
 final inspectorPendingConfigProvider = AutoDisposeNotifierProviderFamily<
     InspectorPendingConfig, Map<String, Object?>, String>(
   InspectorPendingConfig.new,
   name: 'inspectorPendingConfigProvider',
 );
+
+/// 提示词条的本地编辑优先，清空也算编辑。落库后节点内存仍可能是旧值。
+ProviderListenable<String> inspectorPromptProvider(CanvasNode node) =>
+    inspectorPendingConfigProvider(node.id).select((patch) {
+      if (!patch.containsKey('prompt')) return node.promptText ?? '';
+      final prompt = patch['prompt'];
+      return prompt is String ? prompt : '';
+    });
 
 class InspectorPendingConfig
     extends AutoDisposeFamilyNotifier<Map<String, Object?>, String> {

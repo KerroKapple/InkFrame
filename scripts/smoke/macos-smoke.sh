@@ -38,7 +38,7 @@ fi
 
 WAIT="${BOOT_WAIT:-12}"
 LOG="$(mktemp -t inkframe-smoke.XXXXXX.log)"
-echo "→ boot 检查：$BIN（存活 ${WAIT}s 视为启动未崩溃；日志 $LOG）"
+echo "→ boot 检查：${BIN}（存活 ${WAIT}s 视为启动未崩溃；日志 ${LOG}）"
 "$BIN" >"$LOG" 2>&1 &
 PID=$!
 

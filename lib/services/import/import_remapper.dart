@@ -258,12 +258,13 @@ ImportPlanData remapArchiveData(
         }
         cfgMap['character_ids'] = remapped;
       }
-      // 生成快照 gen_inputs（源节点 / 角色 id）与固定 take pinned_result_id：映射得到改写，
+      // 生成快照 gen_inputs（源 / 产物 / 画布 / 角色）与固定 take pinned_result_id：映射得到改写，
       // 映射不到剥掉（快照整份删 = 没快照，不标过期；固定删键 = 回落最新）并计数。
       final GenInputsRemap snap = stripUnmappedGenInputs(
         cfgMap,
         mapNode: (String o) => nodeMap[o],
         mapCharacter: (String o) => characterMap[o],
+        mapCanvas: (String o) => canvasMap[o],
       );
       c.nulledRefs += snap.dropped;
       row[NodeCol.typeConfig] = snap.typeConfig;

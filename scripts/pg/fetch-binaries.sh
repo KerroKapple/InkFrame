@@ -90,14 +90,14 @@ verify_tree() {
   local dir="$1" t ver
   for t in "${REQUIRED_TOOLS[@]}"; do
     if [[ ! -f "$dir/bin/$t$EXE" ]]; then
-      echo "[fetch-binaries] 校验失败：缺 bin/$t$EXE（$dir）" >&2
+      echo "[fetch-binaries] 校验失败：缺 bin/$t${EXE}（${dir}）" >&2
       return 1
     fi
   done
   # initdb 运行必需 share（postgres.bki/timezone），postgres 运行必需 lib——残缺树不得短路
   for t in lib share; do
     if [[ ! -d "$dir/$t" ]]; then
-      echo "[fetch-binaries] 校验失败：缺 $t/ 目录（$dir）" >&2
+      echo "[fetch-binaries] 校验失败：缺 $t/ 目录（${dir}）" >&2
       return 1
     fi
   done
@@ -198,7 +198,7 @@ fetch_upstream_macos() {
     src="$(brew --prefix "$formula" 2>/dev/null || true)"
   fi
   if [[ -z "$src" || ! -x "$src/bin/postgres" ]]; then
-    echo "[fetch-binaries] 找不到 Homebrew $formula（src='$src'）" >&2
+    echo "[fetch-binaries] 找不到 Homebrew ${formula}（src='$src'）" >&2
     echo "                 先 brew install $formula 再重跑（CI 由 release.yml 安装）。" >&2
     exit 1
   fi

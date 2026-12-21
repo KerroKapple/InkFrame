@@ -42,7 +42,7 @@
 | 2 | `flutter test` 全绿 | ✅* | `ci.yml` 全量跑 + coverage；无 FLAKY 登记 |
 | 3 | Golden 基线存在 + CI 校验 | ✅ | `test/features/canvas/widgets/goldens/` 3 张 PNG（node_card idle/selected/link_source）；`ci.yml` golden job「有基线却 ran=0 → exit 1」；`update-goldens.yml` 在 ubuntu 重生成 |
 | 4 | ≥1 条 E2E 主链路 | ✅ | `test/e2e/generation_pipeline_e2e_test.dart`（提交→终态→落盘）+ `generation_render_node_e2e_test.dart`（落盘产物经真实 FileResolver 渲染） |
-| 5 | Win+mac 双烟测通过 | 🟡 | `smoke.yml`（macos-14 + windows-latest）+ `scripts/smoke/{macos-smoke.sh,windows-smoke.ps1}` 已就位；**首次 CI 实跑绿未确认** |
+| 5 | Win+mac 双烟测通过 | 🟡 | `smoke.yml`（macos-15 + windows-latest）+ `scripts/smoke/{macos-smoke.sh,windows-smoke.ps1}` 已就位；**首次 CI 实跑绿未确认** |
 | 6 | 性能基线文档化 | ✅ | `docs/internal/perf-baseline.md`（50–400 节点耗时表）+ `canvas_scale_perf_test.dart`（N=400 build<8s、hitTest N=3000<50ms 护栏） |
 | 7 | 覆盖率 ≥70% | ✅* | `ci.yml` 用 `very_good_coverage min_coverage:70`（含 media_kit/生成代码排除）；当前实际 % 见 `scripts/coverage/report.sh` |
 | 8 | 无 P0 open bug | ❓ | 代码侧无法判定，需查 GitHub Issues `label:P0` |

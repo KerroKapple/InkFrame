@@ -27,7 +27,7 @@ env:
 jobs:
   macos:
     name: smoke (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - uses: subosito/flutter-action@v2

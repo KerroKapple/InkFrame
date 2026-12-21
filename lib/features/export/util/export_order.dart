@@ -11,8 +11,8 @@
 
 import '../../canvas/models/canvas_edge.dart';
 import '../../canvas/models/canvas_node.dart';
-import '../../canvas/util/narrative_order.dart';
 import '../../canvas/util/node_artifacts.dart';
+import '../../storyboard/util/shot_sources.dart';
 
 /// 顶栏入口 / 命令面板 / 对话框共用的过滤：role==result、type==video、
 /// videoUrl 非空、canvasId 非空——与 `ExportController.export` 的输入条件一致，
@@ -29,6 +29,7 @@ List<CanvasNode> exportableVideoNodes(List<CanvasNode> nodes) => <CanvasNode>[
 /// 按 narrative 链序给可导出的 video result 节点排序。
 ///
 /// - 链上每个节点吐出它名下**全部** video 产物，新→旧成组
+/// - 首帧视频随镜头成组，选中组在前，备选组紧随
 /// - 链外的产物（源节点不在链上、或源节点已删）按 position.x 追加在后面
 /// - 画布没有任何 narrative 边时，结果等价于旧的 position.x 升序
 ///
@@ -43,14 +44,33 @@ List<CanvasNode> orderVideoNodesForExport({
   final exportable = exportableVideoNodes(allNodes);
   if (exportable.isEmpty) return const <CanvasNode>[];
 
-  final chain = orderByNarrativeChain(nodes: allNodes, edges: edges);
+  final sources = resolveShotSources(nodes: allNodes, edges: edges);
+  final grouped = <String>{};
+  final chosen = <String>{};
+  for (final shot in sources.shots.values) {
+    final ids = shot.firstFrameConfigIds;
+    if (ids.isEmpty) continue;
+    grouped.addAll(ids);
+    chosen.add(ids.first);
+  }
 
   final ordered = <CanvasNode>[];
   final taken = <String>{};
-  for (final node in chain) {
-    for (final artifact in resultsFor(sourceNodeId: node.id, nodes: exportable)) {
+  void addTakes(String sourceId) {
+    for (final artifact in resultsFor(sourceNodeId: sourceId, nodes: exportable)) {
       if (!taken.add(artifact.id)) continue;
       ordered.add(artifact);
+    }
+  }
+
+  for (final node in sources.order) {
+    if (!grouped.contains(node.id)) addTakes(node.id);
+    final ids = sources.shots[node.id]?.firstFrameConfigIds;
+    if (ids == null || ids.isEmpty) continue;
+    addTakes(ids.first);
+    // 备选若被后镜选中，留在后镜的镜位。
+    for (final id in ids.skip(1)) {
+      if (!chosen.contains(id)) addTakes(id);
     }
   }
 

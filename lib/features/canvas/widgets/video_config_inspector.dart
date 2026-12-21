@@ -5,7 +5,7 @@
 //   镜头运动 运镜方式 / 景别 / 机位角度 / 运镜幅度 / 焦段（P3 镜头语言：全量枚举，不按 provider 能力位隐藏）
 // 之后是既有的角色区（maxRefImages>0 才挂）与生成状态。
 //
-// 提示词不在这里编辑——画布底部提示词条是唯一入口（稿）；本面板只读 node.promptText。
+// 提示词在画布底部编辑，生成时读取最新编辑。
 // mode（t2v vs i2v）在 GenerationController 根据 incoming data edges 自动推断。
 // 稿上的「模型 / 帧率 / 画幅」在 provider 能力表里没有对应字段，不画。
 // camera 枚举经 `util/camera_labels.dart` 映射展示（SB-3 起与 shot 面板共享）。
@@ -49,8 +49,6 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
   InspectorSubmitController get _submitCtrl =>
       ref.read(inspectorSubmitControllerProvider(widget.node.id).notifier);
 
-  String get _prompt => widget.node.promptText ?? '';
-
   @override
   void initState() {
     super.initState();
@@ -83,7 +81,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
     // P3：运镜不再钳到 provider 的 supportedCameras——它是导演意图，落库 + 注入提示词；
     // 是否作为参数下发由 GenerationController 按能力位决定。
     _camera = parseCameraMovement(tc['camera']);
-    _lang = widget.node.shotLanguage;
+    _lang = ShotLanguage.fromTypeConfig(tc);
   }
 
   List<ProviderCapabilities> _videoCaps() => configProviderCandidates(
@@ -100,7 +98,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
   }
 
   void _submit() {
-    final prompt = _prompt.trim();
+    final prompt = ref.read(inspectorPromptProvider(widget.node)).trim();
     if (prompt.isEmpty || _providerId == null) return;
     _submitCtrl.submit(<String, Object?>{
       'prompt': prompt,
@@ -119,6 +117,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
 
   @override
   Widget build(BuildContext context) {
+    final prompt = ref.watch(inspectorPromptProvider(widget.node));
     final caps = _videoCaps();
     final selected = _selectedCaps(caps);
     final l = context.l10n;
@@ -136,6 +135,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
       lastUsedProviderId:
           ref.read(preferencesServiceProvider).current.lastVideoProviderId,
       pending: <String, Object?>{
+        'prompt': prompt,
         'provider_id': _providerId,
         if (_durationSec != null) 'duration_ms': _durationSec! * 1000,
       },
@@ -334,7 +334,7 @@ class _VideoConfigInspectorState extends ConsumerState<VideoConfigInspector> {
           child: InspectorStatusBinding(
             nodeId: widget.node.id,
             providerId: _providerId,
-            promptEmpty: _prompt.trim().isEmpty,
+            promptEmpty: prompt.trim().isEmpty,
             generateLabel: l.inspectorVideoGenerate,
             disabledEmptyPromptText: l.inspectorVideoGenerateDisabledEmptyPrompt,
             disabledNoKeyText: l.inspectorVideoGenerateDisabledNoKey,

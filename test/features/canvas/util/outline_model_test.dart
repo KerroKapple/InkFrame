@@ -378,4 +378,46 @@ void main() {
       expect(s.artifactCount, 0);
     });
   });
+
+  test('关键帧做出的首帧视频：大纲跟在那一镜后面、同号，不进「未入链」；画廊同样算已入链', () {
+    final List<CanvasNode> nodes = <CanvasNode>[
+      _shot('S1', notes: 'harbor'),
+      _config('C1'),
+      _result('R1', source: 'C1', at: DateTime.utc(2026, 5, 1)),
+      _shot('S2', notes: 'boat'),
+      _config('V1', type: CanvasNodeType.video),
+      _result('clip', source: 'V1', at: DateTime.utc(2026, 5, 2), video: true),
+      _config('loose'),
+    ];
+    final List<CanvasEdge> edges = <CanvasEdge>[
+      _narrative('S1', 'C1'),
+      _narrative('S1', 'S2', sortOrder: 1),
+      const CanvasEdge(
+        id: 'frame',
+        canvasId: 'c1',
+        sourceNodeId: 'R1',
+        targetNodeId: 'V1',
+        edgeType: EdgeType.data,
+        role: EdgeRole.firstFrame,
+      ),
+    ];
+    final CanvasOutline o = _build(nodes, edges: edges);
+    expect(_ids(o.groups.first), <String>['S1', 'C1', 'V1', 'S2']);
+    expect(_numbers(o.groups.first), <int?>[1, 1, 1, 2]);
+    expect(o.groups.last.kind, OutlineGroupKind.unchained);
+    expect(_ids(o.groups.last), <String>['loose']);
+    _expectSameAsSequence(o, nodes, edges);
+
+    final GalleryIndex index = GalleryIndex.build(
+      GalleryGraph(
+        canvases: const <GalleryCanvasInfo>[GalleryCanvasInfo(id: 'c1', name: 'c1')],
+        nodesByCanvas: <String, List<CanvasNode>>{'c1': nodes},
+        edgesByCanvas: <String, List<CanvasEdge>>{'c1': edges},
+        slotsByNode: const <String, List<GalleryBatchSlot>>{},
+      ),
+    );
+    expect(index.onChain('c1', 'V1'), isTrue);
+    expect(index.onChain('c1', 'loose'), isFalse);
+    expect(index.sequenceIndexOf('c1', 'videos/clip.mp4'), 1);
+  });
 }

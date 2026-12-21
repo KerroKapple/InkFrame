@@ -43,7 +43,7 @@ class SequenceLens {
   final List<int> startsMs;
   final int totalMs;
   final List<SceneMarker> markers;
-  /// 有产物但不在叙事链上的 config 节点数（稿的「未入链 · N」）。
+  /// 有产物且未入链的配置数，不含镜头用到的首帧视频。
   final int unchainedCount;
 
   bool get isEmpty => shots.isEmpty;
@@ -105,7 +105,10 @@ SequenceLens buildSequenceLens({
     }
   }
 
-  // 未入链：有产物的 config 节点里，不在链上的。
+  // 首帧视频虽无叙事边，也已归入对应镜头。
+  for (final shot in shots) {
+    onChain.addAll(shot.memberConfigIds);
+  }
   int unchained = 0;
   for (final CanvasNode n in nodes) {
     if (n.role != NodeRole.config || onChain.contains(n.id)) continue;

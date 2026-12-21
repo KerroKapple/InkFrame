@@ -258,6 +258,7 @@ void main() {
   group('gen_inputs / pinned_result_id 重映射', () {
     Map<String, dynamic> snapData({
       String sourceId = 'src',
+      Map<String, Object?>? resolved,
       String characterId = 'ch1',
       Object? pinned = 'res',
     }) =>
@@ -288,6 +289,7 @@ void main() {
                   'character_ids': <Object?>[characterId],
                   'sources': <Object?>[
                     <String, Object?>{'node_id': sourceId, 'role': 'reference', 'image_url': 'images/s.png'},
+                    ?resolved,
                   ],
                 },
               },
@@ -301,6 +303,44 @@ void main() {
     // 节点行按包里的顺序保留：0 = cfg、1 = src、2 = res。
     Map<String, Object?> typeConfigAt(ImportPlanData plan, int i) =>
         (plan.nodes[i]['type_config']! as Map).cast<String, Object?>();
+
+    const resolved = <String, Object?>{
+      'role': 'first_frame',
+      'source_node_id': 'cfg',
+      'resolved_result_id': 'src',
+      'resolved_path': 'canvases/c1/images/c1.png',
+      'extra': 'keep',
+    };
+
+    test('IN-3.1 混合快照重映射两个节点 id 与路径的画布段，旧条目不升级', () {
+      final plan = remapArchiveData(snapData(resolved: resolved), newId: _seq());
+      final gi = typeConfigAt(plan, 2)['gen_inputs']! as Map<String, Object?>;
+      final canvas = plan.canvasIdMap['c1'];
+      expect(gi['sources'], [
+        {'node_id': plan.nodes[1]['id'], 'role': 'reference', 'image_url': 'images/s.png'},
+        {
+          'role': 'first_frame',
+          'source_node_id': plan.nodes[0]['id'],
+          'resolved_result_id': plan.nodes[1]['id'],
+          'resolved_path': 'canvases/$canvas/images/c1.png',
+          'extra': 'keep',
+        },
+      ]);
+      expect(plan.nulledRefCount, 0);
+    });
+
+    test('IN-3.1 源、产物或画布无法映射时剥掉整份快照，只计一次', () {
+      for (final bad in [
+        {...resolved, 'source_node_id': 'missing'},
+        {...resolved, 'resolved_result_id': 'missing'},
+        {...resolved, 'resolved_path': 'canvases/missing/images/a.png'},
+        {...resolved, 'resolved_path': 'canvases/c1/../other/a.png'},
+      ]) {
+        final plan = remapArchiveData(snapData(resolved: bad), newId: _seq());
+        expect(typeConfigAt(plan, 2), {'image_url': 'images/r.png'});
+        expect(plan.nulledRefCount, 1);
+      }
+    });
 
     test('gen_inputs 源 id / 角色 id 随 UUID 改写', () {
       final plan = remapArchiveData(snapData(), newId: _seq());

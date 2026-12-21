@@ -40,6 +40,30 @@ CanvasNode _config(String id, {String? pinned}) => CanvasNode(
     );
 
 void main() {
+  test('CanvasInputNode 文本去首尾空白，空正文回落标签', () {
+    const text = CanvasNode(id: 't', label: ' label ', type: CanvasNodeType.text);
+    expect(CanvasInputNode(text).text, 'label');
+    expect(CanvasInputNode(text.copyWith(typeConfig: {'text': ' fog '})).text, 'fog');
+    expect(CanvasInputNode(_config('cfg')).text, isNull);
+  });
+
+  test('resultsFor 保留原节点、筛选顺序及缺时间戳的顺序', () {
+    final a = _result('a', source: 'cfg', url: 'a.mp4');
+    final b = _result('b', source: 'cfg', url: 'b.mp4');
+    final c = _result('c', source: 'cfg', url: 'c.mp4', createdAt: DateTime.utc(2026));
+    final seen = <String>[];
+    final results = resultsFor(
+      sourceNodeId: 'cfg',
+      nodes: [_config('cfg'), a, _result('empty', source: 'cfg', url: ''), b, c],
+      accept: (n) {
+        seen.add(n.id);
+        return true;
+      },
+    );
+    expect(seen, ['a', 'b', 'c']);
+    expect(results, [same(c), same(b), same(a)]);
+  });
+
   group('currentResultFor · 没固定时 = 最新', () {
     test('无候选 → null', () {
       expect(currentResultFor(sourceNodeId: 'x', nodes: const []), isNull);

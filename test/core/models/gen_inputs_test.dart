@@ -23,6 +23,46 @@ Map<String, Object?> _typeConfig({Object? genInputs, Object? pinned, bool withPi
 
 void main() {
   group('GenInputSource', () {
+    test('IN-3.1 新旧来源按原格式往返，旧图不补写产物信息', () {
+      const legacy = {'node_id': 'A', 'role': 'first_frame', 'image_url': 'images/a.png'};
+      final old = GenInputSource.fromJson(legacy)!;
+      expect(old.sourceNodeId, 'A');
+      expect(old.resolvedResultId, isNull);
+      expect(old.resolvedPath, isNull);
+      expect(old.toJson(), legacy);
+
+      const json = {
+        'role': 'first_frame',
+        'source_node_id': 'A',
+        'resolved_result_id': 'take2',
+        'resolved_path': 'canvases/c1/images/a.png',
+      };
+      final source = GenInputSource.fromJson(json)!;
+      expect(source.sourceNodeId, 'A');
+      expect(source.resolvedResultId, 'take2');
+      expect(source.resolvedPath, 'canvases/c1/images/a.png');
+      expect(source.toJson(), json);
+      expect(GenInputSource.fromJson(source.toJson()), source);
+      expect(GenInputSource.fromJson({...json, 'resolved_result_id': 'take3'}), isNot(source));
+      expect(GenInputSource.fromJson({...json, 'resolved_path': 'canvases/c1/images/b.png'}), isNot(source));
+    });
+
+    test('IN-3.1 解析信息缺失、类型错误或混用两种来源 id 时拒收', () {
+      const source = <String, Object?>{
+        'role': 'reference',
+        'source_node_id': 'A',
+        'resolved_result_id': 'r',
+        'resolved_path': 'canvases/c1/images/a.png',
+      };
+      for (final key in ['source_node_id', 'resolved_result_id', 'resolved_path']) {
+        expect(GenInputSource.fromJson({...source}..remove(key)), isNull);
+        expect(GenInputSource.fromJson({...source, key: ''}), isNull);
+        expect(GenInputSource.fromJson({...source, key: 1}), isNull);
+      }
+      expect(GenInputSource.fromJson({...source, 'node_id': 'other'}), isNull);
+      expect(GenInputSource.fromJson({...source, 'resolved_path': 'images/a.png'}), isNull);
+    });
+
     test('GenInputSource toJson / fromJson 往返；null 字段不写', () {
       const full = GenInputSource(nodeId: 'n1', role: 'first_frame', imageUrl: 'images/a.png', text: 'fog');
       expect(full.toJson(), <String, Object?>{
@@ -65,6 +105,28 @@ void main() {
   group('stripUnmappedGenInputs', () {
     const Map<String, String> nodes = <String, String>{'s1': 'N1', 's2': 'N2', 'r1': 'R1'};
     const Map<String, String> chars = <String, String>{'ch1': 'C1', 'ch2': 'C2'};
+
+    test('IN-3.1 未提供画布映射时剥掉新快照，不改入参', () {
+      const source = GenInputSource.resolved(
+        sourceNodeId: 's1',
+        role: 'reference',
+        resolvedResultId: 'r1',
+        resolvedPath: 'canvases/c1/images/a.png',
+      );
+      final input = _typeConfig(genInputs: {
+        ..._snapshot(),
+        'sources': [source.toJson()],
+      });
+      final before = input.toString();
+      final result = stripUnmappedGenInputs(
+        input,
+        mapNode: (id) => nodes[id],
+        mapCharacter: (id) => chars[id],
+      );
+      expect(result.dropped, 1);
+      expect(result.typeConfig.containsKey(TakeKeys.genInputs), isFalse);
+      expect(input.toString(), before);
+    });
 
     test('stripUnmappedGenInputs：全映射得到 → 改写源 id 与角色 id', () {
       final GenInputsRemap r = stripUnmappedGenInputs(
