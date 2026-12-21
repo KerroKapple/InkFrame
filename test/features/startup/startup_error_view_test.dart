@@ -223,6 +223,7 @@ void main() {
 
   testWidgets('_StartupGate：pgMigratedPool AsyncError → 全屏 StartupErrorView',
       (tester) async {
+    final shellKey = GlobalKey<State<StatefulWidget>>();
     final AppPaths paths = _tempPaths();
     await tester.runAsync(() => paths.ensureInitialized());
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -238,7 +239,7 @@ void main() {
             (ref) => throw LocalIOError(cause: StateError('boom')),
           ),
         ],
-        child: const InkFrameApp(),
+        child: InkFrameApp(shellKey: shellKey),
       ),
     );
     await tester.pump();
@@ -246,10 +247,12 @@ void main() {
 
     expect(find.byType(StartupErrorView), findsOneWidget);
     expect(find.byType(StudioHomeScreen), findsNothing);
+    expect(shellKey.currentContext, isNull);
   }, timeout: const Timeout(Duration(seconds: 10)));
 
   testWidgets('_StartupGate：pgMigratedPool AsyncLoading → 不显示错误 surface',
       (tester) async {
+    final shellKey = GlobalKey<State<StatefulWidget>>();
     final AppPaths paths = _tempPaths();
     await tester.runAsync(() => paths.ensureInitialized());
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -263,7 +266,7 @@ void main() {
           pgMigratedPoolProvider
               .overrideWith((ref) => Completer<Pool<void>>().future),
         ],
-        child: const InkFrameApp(),
+        child: InkFrameApp(shellKey: shellKey),
       ),
     );
     await tester.pump();
@@ -271,6 +274,7 @@ void main() {
 
     expect(find.byType(StartupErrorView), findsNothing);
     expect(find.byType(StudioHomeScreen), findsOneWidget);
+    expect(shellKey.currentContext, isNotNull);
   }, timeout: const Timeout(Duration(seconds: 10)));
 
   testWidgets('点击"重试"：先 await stop 再重建 start（顺序）+ 重启中禁用防重复点击',

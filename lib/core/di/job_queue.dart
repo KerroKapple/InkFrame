@@ -34,3 +34,10 @@ final jobQueueServiceProvider = FutureProvider<JobQueueService>((ref) async {
   await service.init();
   return service;
 });
+
+/// 退出时不拉起队列，也不等待初始化。
+int countJobsLostOnExit(ProviderContainer container) {
+  if (!container.exists(jobQueueServiceProvider)) return 0;
+  final queue = container.read(jobQueueServiceProvider).valueOrNull;
+  return queue?.lostOnExitCount ?? 0;
+}

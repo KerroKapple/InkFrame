@@ -31,6 +31,7 @@ import 'app.dart';
 import 'core/di/crash_reporter.dart';
 import 'core/di/custom_providers.dart';
 import 'core/di/database.dart';
+import 'core/di/job_queue.dart';
 import 'core/di/logger.dart';
 import 'core/di/notification_sound.dart';
 import 'core/di/paths.dart';
@@ -42,10 +43,12 @@ import 'core/licenses.dart';
 import 'core/logging/logger_service.dart';
 import 'core/paths/app_paths.dart';
 import 'core/paths/legacy_root_migrator.dart';
+import 'features/settings/providers/update_check_controller.dart';
+import 'features/shell/widgets/close_app_dialog.dart';
+import 'services/app_close_guard.dart';
 import 'services/app_teardown.dart';
 import 'services/crash_reporter.dart';
 import 'services/custom_providers_file_service.dart';
-import 'features/settings/providers/update_check_controller.dart';
 import 'services/error_hooks.dart';
 import 'services/file_preferences_service.dart';
 import 'services/image_cache_config.dart';
@@ -218,19 +221,24 @@ void main() {
         ],
       );
       final AppTeardown teardown = AppTeardown();
-      windowManager.addListener(_TeardownWindowListener(container, teardown));
+      final shellKey = GlobalKey<State<StatefulWidget>>();
+      final closeGuard = AppCloseGuard(
+        count: () => countJobsLostOnExit(container),
+        confirm: (count) {
+          // 从程序坞或任务栏退出时，窗口可能已最小化。
+          final context = shellKey.currentContext;
+          if (context != null) windowManager.show().ignore();
+          return confirmAppClose(context, count);
+        },
+        teardown: () => teardown.run(container),
+        destroy: windowManager.destroy,
+        logger: fileLogger,
+      );
+      windowManager.addListener(closeGuard);
 
-      // macOS Cmd+Q / 菜单 Quit / Dock Quit 走 NSApp.terminate，绕过 window_manager 的
-      // windowShouldClose（setPreventClose 在此路径不生效）。AppDelegate 经此 channel
-      // 在 native terminate 前请求 Dart 完成 teardown，避免嵌入式 PG 孤儿化。
-      // 必须在窗口可见前注册；与窗口关闭路径共享同一个 AppTeardown 实例，回收至多一次。
+      // macOS 退出绕过关窗监听，确认后才给回收计时。
       const MethodChannel('inkframe/lifecycle')
-          .setMethodCallHandler((MethodCall call) async {
-        if (call.method == 'requestTerminate') {
-          await teardown.run(container);
-        }
-        return null;
-      });
+          .setMethodCallHandler(closeGuard.handleLifecycleCall);
 
       // 拦截系统/标题栏关闭：必须先完成 teardown 再 destroy，否则 PG 孤儿化。
       const WindowOptions winOpts = WindowOptions(
@@ -257,7 +265,7 @@ void main() {
         runApp(
           UncontrolledProviderScope(
             container: container,
-            child: const InkFrameApp(),
+            child: InkFrameApp(shellKey: shellKey),
           ),
         );
       });
@@ -297,22 +305,4 @@ void main() {
       stderr.writeln(stack.toString());
     },
   );
-}
-
-/// 关闭事件监听：JobQueue → Connection → PG 有序回收后 destroy 真正退出。
-/// 回收逻辑全部在 AppTeardown（有单测）；本类只做事件桥接与重入保护。
-class _TeardownWindowListener with WindowListener {
-  _TeardownWindowListener(this._container, this._teardown);
-
-  final ProviderContainer _container;
-  final AppTeardown _teardown;
-  bool _closing = false;
-
-  @override
-  Future<void> onWindowClose() async {
-    if (_closing) return; // teardown 进行中再次点关闭 → 忽略
-    _closing = true;
-    await _teardown.run(_container);
-    await windowManager.destroy();
-  }
 }

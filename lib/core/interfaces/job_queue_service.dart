@@ -28,6 +28,9 @@ abstract class JobHandle {
 }
 
 abstract class JobQueueService {
+  /// 此刻退出后无法恢复的活动任务数。
+  int get lostOnExitCount;
+
   /// 提交前回收孤儿，保留可续轮的远端任务。
   Future<void> init();
 

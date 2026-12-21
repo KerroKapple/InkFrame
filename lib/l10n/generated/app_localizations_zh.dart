@@ -1258,6 +1258,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get windowClose => '关闭';
 
   @override
+  String get closeAppTitle => '关闭 InkFrame？';
+
+  @override
+  String closeAppWarning(int count) {
+    return '现在关闭会丢失 $count 个生成任务，服务商可能已经扣费。';
+  }
+
+  @override
+  String get closeAppKeepOpen => '保持打开';
+
+  @override
+  String get closeAppAnyway => '仍然关闭';
+
+  @override
   String get laneAdd => '添加泳道';
 
   @override

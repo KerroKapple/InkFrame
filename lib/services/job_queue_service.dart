@@ -194,6 +194,17 @@ class InMemoryJobQueueService implements JobQueueService {
   }
 
   @override
+  int get lostOnExitCount {
+    if (_disposed) return 0;
+    // 取消时立即移出索引，队列本身可能还有已取消的条目。
+    final pending = _pendingIndex.values.where((p) => !isRemoteJobId(p.remoteId));
+    final running = _running.values.where(
+      (job) => !job.cancelled && !isRemoteJobId(job.providerJobId),
+    );
+    return pending.length + running.length;
+  }
+
+  @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;

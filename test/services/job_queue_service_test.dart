@@ -158,6 +158,17 @@ class _LocalGatedProvider extends _GatedProvider {
   Future<JobId> submit(GenerationTask task) async => 'local://cache/${task.jobId}';
 }
 
+class _SubmittingProvider extends _GatedProvider {
+  final submitting = Completer<void>();
+  final response = Completer<JobId>();
+
+  @override
+  Future<JobId> submit(GenerationTask task) {
+    submitting.complete();
+    return response.future;
+  }
+}
+
 GenerationTask _task(String jobId, String providerId) => GenerationTask(
       providerId: providerId,
       jobId: jobId,
@@ -1154,13 +1165,45 @@ void main() {
       svc.dispose();
     });
 
+    test('退出计数包含提交中和排队任务，取消后立即扣除', () async {
+      final provider = _SubmittingProvider();
+      final svc = _build(_registryOf({'gated': provider}), globalConcurrency: 1);
+      final first = await svc.submit(_task('first', 'gated'));
+      await provider.submitting.future;
+      expect(svc.lostOnExitCount, 1);
+      await svc.submit(_task('queued', 'gated'));
+      expect(svc.lostOnExitCount, 2);
+      await svc.cancel('queued');
+      expect(svc.lostOnExitCount, 1);
+      await svc.cancel('first');
+      expect(svc.lostOnExitCount, 0);
+      provider.response.complete('remote');
+      await first.done;
+      svc.dispose();
+    });
+
+    test('local:// 任务完成后不再计入退出损失', () async {
+      final local = _LocalGatedProvider();
+      final svc = _build(_registryOf({'gated': local}));
+      final handle = await svc.submit(_task('local', 'gated'));
+      await local.reachedPoll.future;
+      expect(svc.lostOnExitCount, 1);
+      local.gate.complete(const JobStatus.success(remoteUrls: []));
+      await handle.done;
+      await pumpEventQueue();
+      expect(svc.lostOnExitCount, 0);
+      svc.dispose();
+    });
+
     test('dispose 仍取消 local:// 任务', () async {
       final local = _LocalGatedProvider();
       final repo = FakeJobRepository()..seedPending('local');
       final svc = _build(_registryOf({'gated': local}), repo: repo);
       final handle = await svc.submit(_task('local', 'gated'));
       await local.reachedPoll.future;
+      expect(svc.lostOnExitCount, 1);
       svc.dispose();
+      expect(svc.lostOnExitCount, 0);
       local.gate.complete(const JobStatus.success(remoteUrls: []));
       await handle.done;
       await pumpEventQueue();
@@ -1180,6 +1223,7 @@ void main() {
       );
       final h = await svc.submit(_task('j1', 'gated').copyWith(batchSize: 2));
       await gated.reachedPoll.future.timeout(const Duration(seconds: 5));
+      expect(svc.lostOnExitCount, 0);
       final before = Map.of(repo.rows['j1']!);
       svc.dispose();
       final terminal = await h.done.timeout(const Duration(seconds: 5));
@@ -1217,6 +1261,7 @@ void main() {
       await svc.init();
       final handles = svc.resume();
       expect(handles, hasLength(3));
+      expect(svc.lostOnExitCount, 0);
       await handles.first.$2.status.first;
       expect(fake.pollCalls, 1);
       expect(fake.submitCalls, 0);

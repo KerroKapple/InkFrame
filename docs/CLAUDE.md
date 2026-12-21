@@ -353,6 +353,7 @@ lib/
     ├── import/                        # LB-12 pure layers: archive_import_guard.dart (zip-slip/limits/manifest gates) + import_remapper.dart (UUID remap + FK/JSONB rewrite)
     ├── project_archive_service.dart   # ZipProjectArchiveService (whole-project zip export: manifest+data.json+files/, full-fidelity incl. soft-deleted rows; LB-11)
     ├── video_metadata_backfill_service.dart  # XM-1b startup housekeeping: probe legacy videos missing duration_ms, patch type_config (+thumbnail if absent)
+    ├── app_close_guard.dart           # AppCloseGuard：关窗与 macOS 退出共用一次确认——有会丢的生成任务先问（弹窗在 shell/widgets/close_app_dialog.dart，数量取 JobQueueService.lostOnExitCount），没有或弹不出就照常回收退出
     ├── app_teardown.dart              # Ordered shutdown (capture window state → flush pending writes → JobQueue → Pool → PG)
     ├── pending_write_registry.dart    # InMemoryPendingWriteRegistry（两个口：flushAll 退出前把「用户已改、还没落盘」的挂起写入冲掉；flushBeforeEdit 撤销 / 重做前冲写，失败照常退避重试、超时记 warn、日志 module pending_writes.flush；2s 总预算封顶，超时只记日志不阻断退出。feature 侧实现 core/interfaces/pending_write_flush.dart 的 PendingWriteFlushable 并自己注册——teardown 只认这一个抽象，不反向依赖 features；BOARD 第 201 行）
     ├── window_state_service.dart      # DefaultWindowStateService + clampBoundsToVisible pure fn (window size/pos/maximized memory; multi-monitor clamp; PL-6)
