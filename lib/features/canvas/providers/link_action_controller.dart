@@ -48,6 +48,9 @@ class LinkActionController
       // 节点类型的判断在队列外做（节点早就建好了，不参与竞态，而且这里还活着
       // ——ref.read 安全）；"目标有没有首帧入边"必须进队列里算，见下。
       final bool wantsFirstFrame = _firstFrameCandidate(sourceId, targetNodeId);
+      final liveIds = {
+        for (final n in ref.read(canvasNodesControllerProvider(arg)).valueOrNull ?? const <CanvasNode>[]) n.id,
+      };
       await ref.read(canvasEdgesControllerProvider(arg).notifier).addEdge(
             sourceNodeId: sourceId,
             targetNodeId: targetNodeId,
@@ -57,7 +60,7 @@ class LinkActionController
             // 它的时候即使本 notifier 已 autoDispose 也不会抛。
             roleResolver: wantsFirstFrame
                 ? (List<CanvasEdge> current) =>
-                    _hasFirstFrame(current, targetNodeId)
+                    _hasFirstFrame(current, targetNodeId, liveIds)
                         ? EdgeRole.reference
                         : EdgeRole.firstFrame
                 : null,
@@ -98,11 +101,13 @@ class LinkActionController
   ///
   /// 纯函数，只吃传进来的列表——由 `CanvasEdgesController.addEdge` 在它的串行
   /// 队列**内部**调用，看到的是队头之前所有变更落完之后的边集合。
-  static bool _hasFirstFrame(List<CanvasEdge> edges, String targetId) =>
+  /// 来源已删的首帧不算：换上的新图要接替它，落成参考会变成文生视频。
+  static bool _hasFirstFrame(List<CanvasEdge> edges, String targetId, Set<String> liveIds) =>
       edges.any(
         (e) =>
             e.targetNodeId == targetId &&
             e.edgeType == EdgeType.data &&
-            e.role == EdgeRole.firstFrame,
+            e.role == EdgeRole.firstFrame &&
+            liveIds.contains(e.sourceNodeId),
       );
 }

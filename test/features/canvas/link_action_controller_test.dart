@@ -251,6 +251,34 @@ void main() {
       expect(fake.roles, [EdgeRole.reference]);
     });
 
+    test('原首帧已删、连线还留着：换上的新图接替首帧，不落成参考', () async {
+      final (container, fake) = _make(
+        nodes: [
+          _node('new', CanvasNodeType.image),
+          _node('vid1', CanvasNodeType.video),
+        ],
+        existingEdges: const [
+          CanvasEdge(
+            id: 'e0',
+            canvasId: 'c1',
+            sourceNodeId: 'deleted',
+            targetNodeId: 'vid1',
+            edgeType: EdgeType.data,
+            role: EdgeRole.firstFrame,
+            sortOrder: 0,
+          ),
+        ],
+      );
+      await _pump();
+      container.read(linkModeControllerProvider('c1').notifier).start('new');
+
+      await container
+          .read(linkActionControllerProvider('c1').notifier)
+          .linkTo('vid1');
+
+      expect(fake.roles, [EdgeRole.firstFrame]);
+    });
+
     test('image 连 image → reference（不误伤图生图参考语义）', () async {
       final (container, fake) = _make(nodes: [
         _node('img1', CanvasNodeType.image),

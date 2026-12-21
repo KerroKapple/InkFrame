@@ -57,11 +57,14 @@ class ShellStatusBar extends ConsumerWidget {
       final String canvasId = s.canvasId!;
       final String canvasName = ref.watch(currentCanvasNameProvider).valueOrNull ?? l.canvasDefaultName;
       left.add(s.project == null ? canvasName : '${s.project!.name} · $canvasName');
-      final int nodes =
-          (ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull ?? const <CanvasNode>[]).length;
-      final int edges =
-          (ref.watch(canvasEdgesControllerProvider(canvasId)).valueOrNull ?? const <CanvasEdge>[]).length;
-      left.add(l.statusBarNodesEdges(nodes, edges));
+      final nodeIds = {
+        for (final n in ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull ?? const <CanvasNode>[]) n.id,
+      };
+      // 来源已删的输入线画布上不画，也不计数。
+      final edges = (ref.watch(canvasEdgesControllerProvider(canvasId)).valueOrNull ?? const <CanvasEdge>[])
+          .where((e) => nodeIds.contains(e.sourceNodeId) && nodeIds.contains(e.targetNodeId))
+          .length;
+      left.add(l.statusBarNodesEdges(nodeIds.length, edges));
       final int selected = ref.watch(canvasSelectionControllerProvider(canvasId).select((Set<String> x) => x.length));
       if (selected > 0) left.add(l.statusBarSelected(selected));
     } else if (s.tab == ShellTab.gallery && s.project != null) {
