@@ -2402,6 +2402,30 @@ abstract class AppLocalizations {
   /// **'Close'**
   String get windowClose;
 
+  /// No description provided for @closeAppTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Close InkFrame?'**
+  String get closeAppTitle;
+
+  /// No description provided for @closeAppWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'You will lose {count, plural, =1{1 generation} other{{count} generations}}. You may have already been charged.'**
+  String closeAppWarning(int count);
+
+  /// No description provided for @closeAppKeepOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep open'**
+  String get closeAppKeepOpen;
+
+  /// No description provided for @closeAppAnyway.
+  ///
+  /// In en, this message translates to:
+  /// **'Close anyway'**
+  String get closeAppAnyway;
+
   /// No description provided for @laneAdd.
   ///
   /// In en, this message translates to:

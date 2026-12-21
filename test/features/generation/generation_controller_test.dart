@@ -237,6 +237,8 @@ class _FakeJobQueue implements JobQueueService {
   @override
   List<ResumedJob> resume() => const [];
   @override
+  int get lostOnExitCount => 0;
+  @override
   Future<JobHandle> submit(GenerationTask task) async {
     if (submitThrows) throw StateError('submit boom');
     lastTask = task;

@@ -38,7 +38,10 @@ import 'l10n/l10n_x.dart';
 import 'theme/app_theme.dart';
 
 class InkFrameApp extends ConsumerStatefulWidget {
-  const InkFrameApp({super.key});
+  const InkFrameApp({super.key, this.shellKey});
+
+  /// 退出确认只挂在正常界面，启动失败时不弹窗。
+  final Key? shellKey;
 
   @override
   ConsumerState<InkFrameApp> createState() => _InkFrameAppState();
@@ -91,7 +94,7 @@ class _InkFrameAppState extends ConsumerState<InkFrameApp>
       supportedLocales: AppLocalizations.supportedLocales,
       // 通知卡层包住 Navigator：卡片在任何路由、对话框之上。
       builder: (BuildContext context, Widget? child) => ToastLayer(child: child!),
-      home: const _StartupGate(),
+      home: _StartupGate(shellKey: widget.shellKey),
       debugShowCheckedModeBanner: false,
     );
   }
@@ -101,7 +104,9 @@ class _InkFrameAppState extends ConsumerState<InkFrameApp>
 /// 否则（loading / data）照常进 _UnlockedShell。loading 期不阻断，spinner/首屏照旧，
 /// 唯 error 态换上启动失败 surface。
 class _StartupGate extends ConsumerWidget {
-  const _StartupGate();
+  const _StartupGate({required this.shellKey});
+
+  final Key? shellKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -110,13 +115,13 @@ class _StartupGate extends ConsumerWidget {
     if (dbReady is AsyncData) ref.watch(resumeRemoteJobsProvider);
     return switch (dbReady) {
       AsyncError(:final error) => StartupErrorView(error: error),
-      _ => const _UnlockedShell(),
+      _ => _UnlockedShell(key: shellKey),
     };
   }
 }
 
 class _UnlockedShell extends ConsumerStatefulWidget {
-  const _UnlockedShell();
+  const _UnlockedShell({super.key});
 
   @override
   ConsumerState<_UnlockedShell> createState() => _UnlockedShellState();

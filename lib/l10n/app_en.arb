@@ -561,6 +561,17 @@
   "@windowClose": {
     "description": "Window chrome close button a11y label"
   },
+  "closeAppTitle": "Close InkFrame?",
+  "closeAppWarning": "You will lose {count, plural, =1{1 generation} other{{count} generations}}. You may have already been charged.",
+  "@closeAppWarning": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "closeAppKeepOpen": "Keep open",
+  "closeAppAnyway": "Close anyway",
 
   "laneAdd": "Add lane",
   "laneNewTitle": "New lane",

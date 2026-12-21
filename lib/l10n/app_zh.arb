@@ -530,6 +530,10 @@
   "windowMinimize": "最小化",
   "windowMaximize": "最大化",
   "windowClose": "关闭",
+  "closeAppTitle": "关闭 InkFrame？",
+  "closeAppWarning": "现在关闭会丢失 {count} 个生成任务，服务商可能已经扣费。",
+  "closeAppKeepOpen": "保持打开",
+  "closeAppAnyway": "仍然关闭",
 
   "laneAdd": "添加泳道",
   "laneNewTitle": "新建泳道",

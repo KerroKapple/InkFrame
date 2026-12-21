@@ -18,6 +18,7 @@ import '../../../core/interfaces/toast_service.dart';
 import '../../../core/models/director.dart';
 import '../../../l10n/l10n_x.dart';
 import '../../../theme/app_theme.dart';
+import '../../../theme/components/close_route.dart';
 import '../../../theme/components/ink_input.dart';
 import '../../../theme/tokens.dart';
 import '../../director/providers/director_session_controller.dart';
@@ -131,6 +132,7 @@ class _ScriptImportDialogState extends ConsumerState<ScriptImportDialog> {
     final String failMsg = context.l10n.scriptImportFailed;
     final ToastService toast = ref.read(toastServiceProvider);
     final NavigatorState navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
 
     setState(() {
       _busy = true;
@@ -144,7 +146,7 @@ class _ScriptImportDialogState extends ConsumerState<ScriptImportDialog> {
             .read(scriptImportControllerProvider(widget.canvasId))
             .importDrafts(_submitted, origin: widget.origin);
       }
-      navigator.pop();
+      navigator.closeRoute(route);
       // 建链是一次短事务、用户就等在对话框前——是即时回应，不是后台事件，不响。
       toast.show(doneMsg, kind: ToastKind.success);
     } on InkError catch (_) {

@@ -1316,6 +1316,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get windowClose => 'Close';
 
   @override
+  String get closeAppTitle => 'Close InkFrame?';
+
+  @override
+  String closeAppWarning(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count generations',
+      one: '1 generation',
+    );
+    return 'You will lose $_temp0. You may have already been charged.';
+  }
+
+  @override
+  String get closeAppKeepOpen => 'Keep open';
+
+  @override
+  String get closeAppAnyway => 'Close anyway';
+
+  @override
   String get laneAdd => 'Add lane';
 
   @override

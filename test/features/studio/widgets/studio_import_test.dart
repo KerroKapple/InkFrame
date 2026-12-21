@@ -12,6 +12,7 @@ import 'package:inkframe/core/interfaces/project_import_service.dart';
 import 'package:inkframe/core/interfaces/toast_service.dart';
 import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
 import 'package:inkframe/features/shell/models/shell_state.dart';
+import 'package:inkframe/features/shell/widgets/close_app_dialog.dart';
 import 'package:inkframe/features/shell/widgets/shell_tab_bar.dart';
 import 'package:inkframe/features/studio/controllers/studio_state.dart';
 import 'package:inkframe/features/studio/models/project_with_canvases.dart';
@@ -119,6 +120,29 @@ void main() {
     await tester.tap(find.byKey(ShellTabBar.importPackageKey));
     await tester.pump();
   }
+
+  testWidgets('导入完成时关窗确认正开着：只收导入遮罩，确认框留着等回答', (tester) async {
+    service.gate = Completer<void>();
+    await pumpShell(tester, pickedPath: 'C:/tmp/p.zip');
+    await tapImportPackage(tester);
+    bool? closeAnyway;
+    unawaited(confirmAppClose(tester.element(find.byType(ShellTabBar)), 1)
+        .then((v) => closeAnyway = v));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    service.gate!.complete();
+    for (int i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.text('Importing…'), findsNothing);
+    expect(find.text('Close anyway'), findsOneWidget);
+    expect(closeAnyway, isNull);
+
+    await tester.tap(find.text('Close anyway'));
+    await tester.pump();
+    expect(closeAnyway, isTrue);
+  });
 
   testWidgets('标签栏导入成功：service 收 path、barrier 在途、选中新项目、成功 toast', (tester) async {
     service.gate = Completer<void>();
