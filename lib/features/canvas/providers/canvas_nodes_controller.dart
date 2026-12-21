@@ -20,7 +20,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/import_keys.dart';
 import '../../../core/db/columns.dart';
-import '../../../core/db/row_reader.dart';
 import '../../../core/di/repositories.dart';
 import '../../../core/errors/ink_error.dart';
 import '../../../core/interfaces/node_repository.dart';
@@ -235,82 +234,13 @@ class CanvasNodesController
     });
   }
 
-  /// 软删除节点 + 级联软删所有关联 edges（入/出）——单事务原子（PRD §4.3）。
-  ///
-  /// schema 的 ON DELETE CASCADE 仅在硬删时兜底；软删走应用层级联。
-  /// 乐观更新内存；事务内任一步失败 → 整体回滚 + 内存复原 + InkError 冒泡。
-  /// 成功后让 CanvasEdgesController(canvasId) 失效，UI 重新加载新边集。
-  ///
-  /// 返回撤销令牌（被删节点 + 级联软删的 edge id）供 PL-4a undo；节点不在内存
-  /// （已被移除 / provider 已 dispose）时返回 null——无可撤销对象。
-  Future<NodeDeletion?> removeNode(String id) {
-    final canvasId = arg;
-    final uowFuture = ref.read(unitOfWorkProvider.future); // 入口解析，串行 op 内不触 ref
-    return serialize<NodeDeletion?>(() async {
-      final previous =
-          _alive ? (state.valueOrNull ?? const <CanvasNode>[]) : const <CanvasNode>[];
-      CanvasNode? removed;
-      for (final n in previous) {
-        if (n.id == id) removed = n;
-      }
-      final next = previous.where((n) => n.id != id).toList(growable: false);
-      if (_alive) state = AsyncData(next); // 乐观更新
+  /// 单删与多选共用同一事务和撤销令牌。
+  Future<NodeDeletion?> removeNode(String id) async =>
+      (await removeNodes({id})).firstOrNull;
 
-      final deletedEdgeIds = <String>[];
-      try {
-        final uow = await uowFuture;
-        await uow.run((scope) async {
-          final outgoing = await scope.edges.listOutgoing(id);
-          final incoming = await scope.edges.listIncoming(id);
-          final edgeIds = <String>{
-            for (final r in outgoing) r.reqId(EdgeCol.id),
-            for (final r in incoming) r.reqId(EdgeCol.id),
-          };
-          for (final eid in edgeIds) {
-            await scope.edges.softDelete(eid);
-          }
-          await scope.nodes.softDelete(id);
-          deletedEdgeIds.addAll(edgeIds);
-        });
-        if (_alive) ref.invalidate(canvasEdgesControllerProvider(canvasId));
-        if (removed == null) return null;
-        return (node: removed, edgeIds: deletedEdgeIds);
-      } on InkError catch (_) {
-        if (_alive) state = AsyncData(previous);
-        rethrow;
-      }
-    });
-  }
-
-  /// 撤销 removeNode（PL-4a 删除防误伤）：清 deleted_at 复原节点及其级联 edges，
-  /// 单事务原子；乐观把节点放回内存，DB 失败回滚并上抛。成功后让
-  /// CanvasEdgesController(canvasId) 失效，重新加载复原后的边集。
-  Future<void> restore(NodeDeletion deletion) {
-    // 入口守卫（先于任何同步 ref.read）：画布关闭后 snackbar 仍挂在全局
-    // messenger 上可点，此时 notifier 已 autoDispose——复原进已销毁画布无意义，
-    // 且 ref.read 会同步抛 StateError。ME-27 的 _alive 只护 await 后的写，故这里
-    // 补一道方法入口守卫。
-    if (!_alive) return Future<void>.value();
-    final canvasId = arg;
-    final uowFuture = ref.read(unitOfWorkProvider.future);
-    return serialize<void>(() async {
-      final previous =
-          _alive ? (state.valueOrNull ?? const <CanvasNode>[]) : const <CanvasNode>[];
-      if (_alive) state = AsyncData([...previous, deletion.node]); // 乐观复原
-      try {
-        final uow = await uowFuture;
-        await uow.run((scope) async {
-          await scope.nodes.restore(deletion.node.id);
-          for (final eid in deletion.edgeIds) {
-            await scope.edges.restore(eid);
-          }
-        });
-        if (_alive) ref.invalidate(canvasEdgesControllerProvider(canvasId));
-      } on InkError catch (_) {
-        if (_alive) state = AsyncData(previous);
-        rethrow;
-      }
-    });
+  /// 只复原这次删除的边。
+  Future<void> restore(NodeDeletion deletion) async {
+    await restoreAll([deletion]);
   }
 
   /// 拖动结束：持久化新位置 + 归属泳道（laneId 可为 null=移出所有泳道）。
@@ -414,7 +344,7 @@ class CanvasNodesController
     });
   }
 
-  /// 整批删除：一个事务里软删全部节点及其入 / 出边，返回撤销令牌（顺序 = [ids] 的迭代顺序）。
+  /// 整批删除，按 [ids] 顺序返回节点及实际软删的边。
   ///
   /// 事务内分两段：**先**按 [ids] 顺序列完全部入 / 出边并去重（同一条边只归第一个列到它的节点的
   /// 令牌），**再**统一软删边与节点——交错着「列一张删一张」的话，后面那张已经列不到本事务刚软删的
@@ -437,9 +367,13 @@ class CanvasNodesController
       }
       try {
         final uow = await uowFuture;
-        final edgeIdsOf = await uow.run(
-          (scope) => softDeleteNodesWithEdges(scope, order),
-        );
+        final edgeIdsOf = await uow.run((scope) async {
+          // 画布未载完时按库里的节点判断来源。
+          final nodes = order.every(byId.containsKey)
+              ? previous
+              : (await scope.nodes.listByCanvas(canvasId)).map(CanvasNodeMapping.fromRow).toList();
+          return softDeleteNodesWithEdges(scope, order, nodes);
+        });
         if (_alive) ref.invalidate(canvasEdgesControllerProvider(canvasId));
         return <NodeDeletion>[
           for (final id in order)
@@ -460,7 +394,7 @@ class CanvasNodesController
   /// 受影响行数为 0 的节点不留在内存里（库里没有它，留着就是一张点什么都写失败的卡）。
   /// 失败 ⇒ 内存回到调用前、InkError 上抛。画布已关（provider 已 dispose）⇒ 直接返回 0。
   Future<int> restoreAll(List<NodeDeletion> deletions) {
-    // 入口守卫（先于任何同步 ref.read），理由同 restore。
+    // 画布关闭后仍可点撤销卡，此时不能再读 ref。
     if (!_alive) return Future<int>.value(0);
     if (deletions.isEmpty) return Future<int>.value(0);
     final tokens = List<NodeDeletion>.of(deletions, growable: false);

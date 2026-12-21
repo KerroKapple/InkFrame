@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/interfaces/edge_repository.dart';
 import 'package:inkframe/core/interfaces/node_repository.dart';
+import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/util/node_soft_delete.dart';
 
 import '../../../_harness/fake_unit_of_work.dart';
@@ -24,7 +25,8 @@ class _RecordingEdges extends Fake implements EdgeRepository {
   List<Map<String, Object?>> _where(bool Function((String, String) e) test) =>
       <Map<String, Object?>>[
         for (final MapEntry<String, (String, String)> e in edges.entries)
-          if (!_deleted.contains(e.key) && test(e.value)) <String, Object?>{'id': e.key},
+          if (!_deleted.contains(e.key) && test(e.value))
+            {'id': e.key, 'target_node_id': e.value.$2, 'edge_type': 'narrative'},
       ];
 
   @override
@@ -59,6 +61,10 @@ class _RecordingNodes extends Fake implements NodeRepository {
 }
 
 void main() {
+  final nodes = [
+    for (final id in ['a', 'b', 'x', 'y'])
+      CanvasNode(id: id, label: id, type: CanvasNodeType.image),
+  ];
   late List<String> log;
   late FakeRepositoryScope scope;
 
@@ -76,7 +82,7 @@ void main() {
   });
 
   test('两个节点共用的边只软删一次', () async {
-    await softDeleteNodesWithEdges(scope, <String>['a', 'b']);
+    await softDeleteNodesWithEdges(scope, <String>['a', 'b'], nodes);
     expect(log.where((l) => l == 'edge:e_ab'), hasLength(1));
     expect(log.where((l) => l.startsWith('edge:')).toSet(),
         <String>{'edge:e_ab', 'edge:e_xa', 'edge:e_by'});
@@ -84,7 +90,7 @@ void main() {
   });
 
   test('边全在节点之前软删', () async {
-    await softDeleteNodesWithEdges(scope, <String>['a', 'b']);
+    await softDeleteNodesWithEdges(scope, <String>['a', 'b'], nodes);
     final lastEdge = log.lastIndexWhere((l) => l.startsWith('edge:'));
     final firstNode = log.indexWhere((l) => l.startsWith('node:'));
     expect(firstNode, greaterThan(lastEdge));
@@ -92,7 +98,7 @@ void main() {
   });
 
   test('先列完全部边再删（列边全在任何软删之前）', () async {
-    await softDeleteNodesWithEdges(scope, <String>['a', 'b']);
+    await softDeleteNodesWithEdges(scope, <String>['a', 'b'], nodes);
     final lastList = log.lastIndexWhere((l) => l.startsWith('list'));
     final firstWrite =
         log.indexWhere((l) => l.startsWith('edge:') || l.startsWith('node:'));
@@ -100,14 +106,14 @@ void main() {
   });
 
   test('归属：键序 = 入参顺序，共用的边归第一个列到它的节点', () async {
-    final planned = await softDeleteNodesWithEdges(scope, <String>['b', 'a']);
+    final planned = await softDeleteNodesWithEdges(scope, <String>['b', 'a'], nodes);
     expect(planned.keys.toList(), <String>['b', 'a']);
     expect(planned['b'], unorderedEquals(<String>['e_ab', 'e_by']));
     expect(planned['a'], <String>['e_xa']);
   });
 
   test('没有节点 ⇒ 不碰库、返回空表', () async {
-    final planned = await softDeleteNodesWithEdges(scope, const <String>[]);
+    final planned = await softDeleteNodesWithEdges(scope, const <String>[], nodes);
     expect(planned, isEmpty);
     expect(log, isEmpty);
   });

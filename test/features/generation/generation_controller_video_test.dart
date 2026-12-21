@@ -7,9 +7,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/constants/secure_storage_keys.dart';
+import 'package:inkframe/core/di/providers.dart';
+import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
+import 'package:inkframe/core/graph/input_resolver.dart';
 import 'package:inkframe/core/interfaces/canvas_repository.dart';
 import 'package:inkframe/core/interfaces/edge_repository.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
@@ -23,6 +27,13 @@ import 'package:inkframe/core/models/app_preferences.dart';
 import 'package:inkframe/core/models/generation_task.dart';
 import 'package:inkframe/core/models/job_status.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
+import 'package:inkframe/features/canvas/models/commands/delete_edge_command.dart';
+import 'package:inkframe/features/canvas/models/commands/delete_nodes_command.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_history_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
+import 'package:inkframe/features/canvas/providers/node_inputs.dart';
+import 'package:inkframe/features/canvas/util/generate_gate.dart';
 import 'package:inkframe/features/generation/generation_controller.dart';
 import 'package:inkframe/features/generation/models/job_state.dart';
 import 'package:inkframe/features/generation/providers/jobs_registry.dart';
@@ -40,6 +51,7 @@ import '../../helpers/recording_logger.dart';
 class _FakeNodeRepo implements NodeRepository {
   final Map<String, Map<String, Object?>> rows = {};
   final List<Map<String, Object?>> creates = [];
+  final _deleted = <String, Map<String, Object?>>{};
   int _idSeq = 0;
 
   @override
@@ -80,7 +92,9 @@ class _FakeNodeRepo implements NodeRepository {
   Future<Map<String, Object?>?> findById(String id) async => rows[id];
   @override
   Future<int> softDelete(String id) async {
-    rows.remove(id);
+    final row = rows.remove(id);
+    if (row == null) return 0;
+    _deleted[id] = row;
     return 1;
   }
 
@@ -101,7 +115,12 @@ class _FakeNodeRepo implements NodeRepository {
   Future<int> patchTypeConfig(String id, Map<String, Object?> patch) async =>
       0;
   @override
-  Future<int> restore(String id) async => 0;
+  Future<int> restore(String id) async {
+    final row = _deleted.remove(id);
+    if (row == null) return 0;
+    rows[id] = row;
+    return 1;
+  }
   @override
   Future<int> hardDelete(String id) async => 0;
 }
@@ -224,9 +243,12 @@ class _RecordingRegistry extends JobsRegistry {
 
 class _FakeEdgeRepo implements EdgeRepository {
   final List<Map<String, Object?>> rows = [];
+  final deleted = <String>{};
+  Iterable<Map<String, Object?>> get live => rows.where((r) => !deleted.contains(r['id']));
+
   @override
   Future<List<Map<String, Object?>>> listIncoming(String targetNodeId) async =>
-      rows.where((r) => r['target_node_id'] == targetNodeId).toList();
+      live.where((r) => r['target_node_id'] == targetNodeId).toList();
   @override
   Future<String> create({
     required String canvasId,
@@ -240,15 +262,17 @@ class _FakeEdgeRepo implements EdgeRepository {
   @override
   Future<Map<String, Object?>?> findById(String id) async => null;
   @override
-  Future<List<Map<String, Object?>>> listByCanvas(String c) async => [];
+  Future<List<Map<String, Object?>>> listByCanvas(String c) async =>
+      live.where((r) => r['canvas_id'] == c).toList();
   @override
-  Future<List<Map<String, Object?>>> listOutgoing(String s) async => [];
+  Future<List<Map<String, Object?>>> listOutgoing(String s) async =>
+      live.where((r) => r['source_node_id'] == s).toList();
   @override
   Future<int> update(String id, Map<String, Object?> patch) async => 0;
   @override
-  Future<int> softDelete(String id) async => 0;
+  Future<int> softDelete(String id) async => deleted.add(id) ? 1 : 0;
   @override
-  Future<int> restore(String id) async => 0;
+  Future<int> restore(String id) async => deleted.remove(id) ? 1 : 0;
   @override
   Future<int> hardDelete(String id) async => 0;
 }
@@ -734,6 +758,124 @@ void main() {
         'type': 'image',
         'node_role': 'config',
       };
+    });
+
+    final nodeList = canvasNodesControllerProvider('cvx');
+    final edgeList = canvasEdgesControllerProvider('cvx');
+
+    Future<ProviderContainer> canvasWithFirstFrame(String source) async {
+      seedTake(1);
+      seedTake(2);
+      seedDataEdge(sourceId: source, targetId: cfg, role: 'first_frame');
+      final c = ProviderContainer(overrides: [
+        nodeRepositoryProvider.overrideWith((ref) async => nodes),
+        edgeRepositoryProvider.overrideWith((ref) async => edges),
+        unitOfWorkProvider.overrideWith(
+          (ref) async => FakeUnitOfWork(FakeRepositoryScope(nodes: nodes, edges: edges)),
+        ),
+        providerCapabilitiesListProvider.overrideWithValue(registry.listCapabilities()),
+      ]);
+      addTearDown(c.dispose);
+      c.listen(nodeList, (_, _) {});
+      c.listen(edgeList, (_, _) {});
+      await c.read(nodeList.future);
+      await c.read(edgeList.future);
+      return c;
+    }
+
+    test('IN-1.3 配置首帧回落到剩下的图，撤销后仍用原图，删除配置才报来源已删', () async {
+      final c = await canvasWithFirstFrame('A');
+      final ctrl = c.read(nodeList.notifier);
+      final target = c.read(nodeList).requireValue.singleWhere((n) => n.id == cfg);
+      final inputs = nodeInputsProvider(target);
+      final original = Map.of(edges.rows.single);
+
+      final config = await ctrl.removeNode('A');
+      await c.read(edgeList.future);
+      expect((c.read(inputs).rows.single.resolution as UnresolvedInput).reason,
+          UnresolvedReason.sourceMissing);
+      await expectLater(buildCtrl().submitFromConfigNode(cfg), throwsA(isA<UnresolvedInputError>()));
+      expect(jobs.creates, isEmpty);
+      expect(nodes.creates, isEmpty);
+      expect(queue.lastTask, isNull);
+      await ctrl.restore(config!);
+
+      final take = await ctrl.removeNode('take2');
+      await c.read(edgeList.future);
+      expect(edges.deleted, isEmpty);
+      expect((c.read(inputs).rows.single.resolution as ResolvedImage).resolvedResultId, 'take1');
+      await buildCtrl().submitFromConfigNode(cfg);
+      expect(queue.lastTask!.firstFramePath, endsWith('images/take1.png'));
+      expect(snapshotSources().single, containsPair('resolved_result_id', 'take1'));
+
+      await ctrl.restore(take!);
+      await c.read(edgeList.future);
+      expect((c.read(inputs).rows.single.resolution as ResolvedImage).resolvedResultId, 'take2');
+      expect(edges.rows.single, original);
+      expect(edges.deleted, isEmpty);
+    });
+
+    test('IN-1.3 IN-2.5 删除直连首帧阻断提交，移除可撤销，撤销删图后仍用同一张', () async {
+      final c = await canvasWithFirstFrame('take1');
+      final history = c.read(canvasHistoryControllerProvider('cvx').notifier);
+      final target = c.read(nodeList).requireValue.singleWhere((n) => n.id == cfg);
+      final inputs = nodeInputsProvider(target);
+      final original = c.read(edgeList).requireValue.single;
+      final deletion = await c.read(nodeList.notifier).removeNode('take1');
+      history.record(DeleteNodesCommand([deletion!]));
+
+      await c.read(edgeList.future);
+      final missing = c.read(inputs);
+      expect(missing.rows.single.source, isNull);
+      expect((missing.rows.single.resolution as UnresolvedInput).reason,
+          UnresolvedReason.sourceMissing);
+      expect(missing.blockReason(promptEmpty: false, hasApiKey: true),
+          GenerateBlockReason.unresolvedInput);
+      await expectLater(buildCtrl().submitFromConfigNode(cfg), throwsA(isA<UnresolvedInputError>()));
+      expect(nodes.creates, isEmpty);
+      expect(jobs.creates, isEmpty);
+      expect(queue.lastTask, isNull);
+
+      final removed = await c.read(edgeList.notifier).removeEdge(original.id);
+      history.record(DeleteEdgeCommand(removed!));
+      expect(c.read(inputs).blockReason(promptEmpty: false, hasApiKey: true), isNull);
+      expect((await history.undo()).status, CanvasUndoStatus.done);
+      expect(c.read(inputs).rows.single.edge, original);
+      expect((await history.undo()).status, CanvasUndoStatus.done);
+      expect((await history.redo()).status, CanvasUndoStatus.done);
+      await c.read(edgeList.future);
+      expect(c.read(inputs).blockReason(promptEmpty: false, hasApiKey: true),
+          GenerateBlockReason.unresolvedInput);
+      expect((await history.undo()).status, CanvasUndoStatus.done);
+      expect(await c.read(edgeList.future), [original]);
+
+      await buildCtrl().submitFromConfigNode(cfg);
+      expect(queue.lastTask!.mode, GenerationMode.imageToVideo);
+      expect(queue.lastTask!.firstFramePath, endsWith('images/take1.png'));
+      expect(snapshotSources().single, containsPair('resolved_result_id', 'take1'));
+    });
+
+    test('IN-1.3 两端分别删除，任意顺序复原都只有原来的输入', () async {
+      final c = await canvasWithFirstFrame('take1');
+      final ctrl = c.read(nodeList.notifier);
+      final original = c.read(edgeList).requireValue.single;
+      for (final sourceFirst in [true, false]) {
+        for (final restoreSourceFirst in [true, false]) {
+          final first = await ctrl.removeNode(sourceFirst ? 'take1' : cfg);
+          expect(await c.read(edgeList.future), sourceFirst ? [original] : isEmpty);
+          final second = await ctrl.removeNode(sourceFirst ? cfg : 'take1');
+          expect(await c.read(edgeList.future), isEmpty);
+          final source = (sourceFirst ? first : second)!;
+          final target = (sourceFirst ? second : first)!;
+          expect(source.edgeIds, isEmpty);
+          expect(target.edgeIds, [original.id]);
+
+          await ctrl.restore(restoreSourceFirst ? source : target);
+          expect(await c.read(edgeList.future), restoreSourceFirst ? isEmpty : [original]);
+          await ctrl.restore(restoreSourceFirst ? target : source);
+          expect(await c.read(edgeList.future), [original]);
+        }
+      }
     });
 
     test('IN-2.1 未存模型的首帧视频跳过文生视频模型', () async {

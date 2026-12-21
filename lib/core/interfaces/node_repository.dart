@@ -31,6 +31,8 @@ abstract class NodeRepository {
 
   Future<int> softDelete(String id);
   Future<int> restore(String id);
+
+  /// 软删来源仍有在用的数据出边时保留该行，返回 0。
   Future<int> hardDelete(String id);
 
   /// 崩溃遗留的空 result 壳收敛（LB-14）：启动时软删所有无任何产物、

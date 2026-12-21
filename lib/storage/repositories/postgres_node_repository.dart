@@ -178,7 +178,12 @@ class PostgresNodeRepository with BaseRepository implements NodeRepository {
   Future<int> hardDelete(String id) {
     return guard('hardDelete', 'nodes', () async {
       final r = await session.execute(
-        Sql.named('DELETE FROM nodes WHERE id = @id'),
+        // 保留仍被引用的软删来源，避免外键级联清掉输入。
+        Sql.named(
+          'DELETE FROM nodes n WHERE n.id = @id AND (n.deleted_at IS NULL OR NOT EXISTS ('
+          'SELECT 1 FROM edges e WHERE e.source_node_id = n.id '
+          "AND e.edge_type = 'data' AND e.deleted_at IS NULL))",
+        ),
         parameters: <String, Object?>{'id': id},
       );
       return r.affectedRows;

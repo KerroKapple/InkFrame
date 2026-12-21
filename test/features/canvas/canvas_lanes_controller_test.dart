@@ -572,7 +572,7 @@ void main() {
       );
     }
 
-    test('道 + 道内节点 + 入 / 出边软删，边去重；道外两节点之间的边不动', () async {
+    test('删除泳道内容保留道外节点的图片输入，删除入边和道内边', () async {
       final s = await seed();
       final w = s.w;
 
@@ -580,13 +580,13 @@ void main() {
 
       expect(token, isNotNull);
       expect(token!.nodeIds.toSet(), <String>{s.n1, s.r1});
-      expect(token.edgeIds.toSet(), <String>{s.eIn, s.eOut, s.eInner});
-      expect(token.edgeIds, hasLength(3), reason: '道内那条边只记一次');
+      expect(token.edgeIds.toSet(), <String>{s.eIn, s.eInner});
+      expect(token.edgeIds, hasLength(2), reason: '道内那条边只记一次');
       expect(w.laneRow(s.ink)['deleted_at'], isNotNull);
       expect(w.nodeRow(s.n1)['deleted_at'], isNotNull);
       expect(w.nodeRow(s.r1)['deleted_at'], isNotNull, reason: '产物节点一并删');
       expect(w.edgeRow(s.eIn)['deleted_at'], isNotNull, reason: '入边');
-      expect(w.edgeRow(s.eOut)['deleted_at'], isNotNull, reason: '出边');
+      expect(w.edgeRow(s.eOut)['deleted_at'], isNull, reason: '道外节点的图片输入');
       expect(w.edgeRow(s.eInner)['deleted_at'], isNotNull);
       expect(w.edgeRow(s.eOutside)['deleted_at'], isNull, reason: '道外两节点之间的边不动');
       expect(w.nodeRow(s.x)['deleted_at'], isNull);

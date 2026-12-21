@@ -6,7 +6,7 @@
 // 变异对照：
 // - apply 改成按快照 id removeEdge ⇒「边被重连换了 id 仍删中」红；
 // - revert 删掉在世边预检 ⇒「同两端已有在世边 ⇒ done 且不调 restore」红；
-// - revert 删掉端点在不在的判断 ⇒「端点节点已删 ⇒ gone」红。
+// - revert 删掉端点在不在的判断 ⇒「目标节点已删 ⇒ gone」红。
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -121,9 +121,22 @@ void main() {
     expect(edges.restoreCalls, isEmpty);
   });
 
-  test('revert 端点节点已删 ⇒ gone', () async {
+  test('来源已删的输入行可移除、撤销和重做', () async {
+    final edge = _edge('e1', role: EdgeRole.firstFrame);
+    await setUpWith(nodes: [twoNodes[1]], liveEdges: [edge]);
+    final cmd = DeleteEdgeCommand(edge);
+
+    expect(await cmd.apply(env()), CanvasCommandOutcome.done);
+    expect(await cmd.revert(env()), CanvasCommandOutcome.done);
+    expect(await cmd.revert(env()), CanvasCommandOutcome.done);
+    expect(edges.restoreCalls, [edge]);
+    expect(await cmd.apply(env()), CanvasCommandOutcome.done);
+    expect(edges.removeCalls, ['e1', 'e1']);
+  });
+
+  test('revert 目标节点已删 ⇒ gone', () async {
     await setUpWith(
-      nodes: <CanvasNode>[twoNodes[1]], // 只剩 b
+      nodes: <CanvasNode>[twoNodes[0]],
       liveEdges: const <CanvasEdge>[],
     );
     final DeleteEdgeCommand cmd = DeleteEdgeCommand(_edge('e1'));

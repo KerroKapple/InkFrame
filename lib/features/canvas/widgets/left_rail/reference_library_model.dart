@@ -8,12 +8,12 @@
 //   3. 这个节点此刻用的服务商（与检查器 / 提示词条同一条链：util/generate_gate.dart）不收参考图，
 //      或解析不出 / 已不在能力表里 ⇒ providerNoRefs；
 //   4. 目标的 data/reference 入边里，源节点类别与本次相同的边 = 替换集；其中有源节点条目 id 相同的 ⇒ alreadyAttached；
-//   5. 替换集为空、且现有 data/reference 入边数 ≥ maxRefImages ⇒ budgetFull。
-//      只按边数算，与生成侧截断同一口径；挂载角色图的配额由检查器另外提示（ref_image_budget.dart），这里不重复算。
+//   5. 没有同类可替换时，只有能解析出图的参考边占名额。
 //      同类替换不占新名额，所以替换集非空时不判。
 //
 // 边表由画布边控制器提供，已不含软删的边，这里不再筛「在世」。
 import '../../../../core/constants/import_keys.dart';
+import '../../../../core/graph/input_resolver.dart';
 import '../../../../core/models/provider_capabilities.dart';
 import '../../../../core/models/reference_item.dart';
 import '../../models/canvas_edge.dart';
@@ -192,8 +192,14 @@ ReferenceAttachDecision planReferenceAttach({
     if (source.typeConfig[ImportKeys.referenceItemId] == item.id) alreadyAttached = true;
   }
 
-  // 5. 新增一张才占名额。
-  if (replaceEdgeIds.isEmpty && refEdges.length >= caps.maxRefImages) {
+  // 5. 与检查器共用参考图计数。
+  if (replaceEdgeIds.isEmpty &&
+      refEdges.length >= caps.maxRefImages &&
+      resolveCanvasInputs(
+        incoming: refEdges.map(canvasInputEdge),
+        nodes: nodes,
+        caps: caps,
+      ).resolvedReferenceCount >= caps.maxRefImages) {
     return blocked(
       ReferenceAttachBlock.budgetFull,
       providerId: providerId,
