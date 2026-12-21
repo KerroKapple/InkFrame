@@ -53,7 +53,11 @@ int _shotIndexOfNode(SequenceLens lens, String id, Map<String, CanvasNode> byId)
   final String owner = node != null && node.role == NodeRole.result ? (node.sourceNodeId ?? id) : id;
   for (int i = 0; i < lens.shots.length; i++) {
     final SequenceShot shot = lens.shots[i];
-    if (shot.nodeId == owner || shot.artifactNodeId == id) return i;
+    if (shot.nodeId == owner ||
+        shot.artifactNodeId == id ||
+        shot.memberConfigIds.contains(owner)) {
+      return i;
+    }
     final String? artifact = shot.artifactNodeId;
     if (artifact != null && byId[artifact]?.sourceNodeId == owner) return i;
   }

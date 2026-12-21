@@ -82,4 +82,52 @@ void main() {
   test('序列是空的 → 空表', () {
     expect(shotIndexByNode(SequenceLens.empty, nodes: nodes), isEmpty);
   });
+
+  test('借图转视频后，两组全部 take 都能定位，只有备选视频未入链', () {
+    final graph = [
+      ...nodes,
+      for (final id in ['v', 'alt']) ...[
+        CanvasNode(id: id, label: id, type: CanvasNodeType.video, canvasId: 'c1'),
+        for (final day in [1, 2])
+          CanvasNode(
+            id: '$id$day',
+            label: '$id$day',
+            type: CanvasNodeType.video,
+            role: NodeRole.result,
+            canvasId: 'c1',
+            sourceNodeId: id,
+            createdAt: DateTime.utc(2026, 6, day),
+            typeConfig: <String, Object?>{'video_url': '$id$day.mp4', 'duration_ms': 4100},
+          ),
+      ],
+    ];
+    final clips = buildSequenceLens(
+      nodes: graph,
+      edges: [
+        _narrative('s1', 'ic1'),
+        _narrative('ic1', 's2'),
+        for (final id in ['v', 'alt'])
+          CanvasEdge(
+            id: 'frame-$id',
+            canvasId: 'c1',
+            sourceNodeId: id == 'v' ? 'r1' : 'r0',
+            targetNodeId: id,
+            edgeType: EdgeType.data,
+            role: EdgeRole.firstFrame,
+          ),
+      ],
+    );
+    expect(clips.shots.first.artifactNodeId, 'v2');
+    expect(clips.startsMs, [0, 4100]);
+    expect(clips.unchainedCount, 1);
+    final expected = {'s1': 0, 'ic1': 0, 'r0': 0, 'r1': 0, 'v': 0, 'v1': 0, 'v2': 0, 's2': 1};
+    expect(shotIndexByNode(clips, nodes: graph), expected);
+    for (final node in graph) {
+      expect(
+        shotIndexForSelection(clips, selection: {node.id}, nodes: graph),
+        expected[node.id] ?? -1,
+        reason: node.id,
+      );
+    }
+  });
 }
