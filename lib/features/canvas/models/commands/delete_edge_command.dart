@@ -3,7 +3,7 @@
 //
 // 反向找边按两端 + 类型（EdgeEndpoints），不按边 id：撤销重建 / 用户重连出来的线 id 都会变。
 // - revert：在世边里已有同两端的 ⇒ 视为已复原、done，不再写库（再 restore 会撞 uq_edges_live 23505）；
-//   任一端节点已不在 ⇒ gone；否则 restore(快照)——沿用 restore 里首 / 尾帧的降级逻辑。
+//   数据边允许来源已删，目标必须还在。
 // - apply（重做）：按两端找到在世的那条 ⇒ removeEdge(它的 id) 并把快照换成它；找不到 ⇒ gone。
 // 快照在重做后会换，所以本类不是 const。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -47,8 +47,8 @@ class DeleteEdgeCommand extends CanvasCommand {
         env.ref.read(canvasNodesControllerProvider(env.canvasId)).valueOrNull ??
             const <CanvasNode>[];
     final Set<String> present = <String>{for (final CanvasNode n in nodes) n.id};
-    if (!present.contains(_key.sourceNodeId) ||
-        !present.contains(_key.targetNodeId)) {
+    if (!present.contains(_key.targetNodeId) ||
+        (_key.edgeType != EdgeType.data && !present.contains(_key.sourceNodeId))) {
       return CanvasCommandOutcome.gone;
     }
     try {

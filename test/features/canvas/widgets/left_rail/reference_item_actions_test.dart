@@ -468,6 +468,7 @@ void main() {
           const CanvasNode(
             id: 'plain',
             label: 'plain',
+            typeConfig: {'image_url': 'imports/plain.png'},
             type: CanvasNodeType.image,
             role: NodeRole.result,
             canvasId: 'c1',

@@ -204,12 +204,13 @@ class _InputRow extends ConsumerWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    label,
-                    style: typo.mono.copyWith(color: colors.fg2),
-                    maxLines: input is ResolvedImage ? null : 1,
-                    overflow: input is ResolvedImage ? null : TextOverflow.ellipsis,
-                  ),
+                  if (source != null)
+                    Text(
+                      label,
+                      style: typo.mono.copyWith(color: colors.fg2),
+                      maxLines: input is ResolvedImage ? null : 1,
+                      overflow: input is ResolvedImage ? null : TextOverflow.ellipsis,
+                    ),
                   if (input case UnresolvedInput(:final reason))
                     Text(
                       switch (reason) {

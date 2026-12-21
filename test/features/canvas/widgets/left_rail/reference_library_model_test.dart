@@ -304,6 +304,16 @@ void main() {
       expect(r.block, ReferenceAttachBlock.providerNoRefs);
     });
 
+    test('IN-2.7 来源已删的参考边不占图片名额，也不能替换掉它', () {
+      final r = _plan(
+        item: pose1,
+        nodes: [_config('cfg', providerId: 'wanx-image')],
+        edges: [_edge('missing', 'deleted', 'cfg')],
+      );
+      expect(r.block, isNull);
+      expect(r.plan!.replaceEdgeIds, isEmpty);
+    });
+
     test('wanx-image（上限 1）已有一条普通参考边 ⇒ budgetFull', () {
       final r = _plan(
         item: pose1,

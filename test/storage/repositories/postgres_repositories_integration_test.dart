@@ -9,19 +9,24 @@ import 'package:inkframe/core/db/columns.dart';
 import 'package:inkframe/core/paths/app_paths.dart';
 import 'package:inkframe/providers/provider_registry.dart';
 import 'package:inkframe/services/file_resolver_service.dart';
+import 'package:inkframe/services/import/import_remapper.dart';
 import 'package:inkframe/services/job_queue/job_media_persister.dart';
 import 'package:inkframe/services/job_queue/job_state_persister.dart';
+import 'package:inkframe/services/project_archive_service.dart';
 import 'package:inkframe/storage/repositories/postgres_batch_result_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_canvas_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_character_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_edge_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_job_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_node_repository.dart';
+import 'package:inkframe/storage/repositories/postgres_project_archive_reader.dart';
+import 'package:inkframe/storage/repositories/postgres_project_import_writer.dart';
 import 'package:inkframe/storage/repositories/postgres_project_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_prompt_preset_repository.dart';
 import 'package:inkframe/storage/repositories/postgres_style_lane_repository.dart';
 
 import 'package:postgres/postgres.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../_harness/fake_providers.dart';
 import '../schema/pg_test_harness.dart';
@@ -445,6 +450,54 @@ void main() {
       expect(await canvases.listByProject(pid), hasLength(1));
       expect(await characters.listByProject(pid), hasLength(1));
       expect(await presets.listByProject(pid), hasLength(1));
+    } on _Skip {
+      return;
+    }
+  });
+
+  test('软删来源仍被引用时不能清除，归档导入保留输入，移除后可清除', () async {
+    try {
+      final h = req();
+      final pid = await PostgresProjectRepository(h.conn).create(name: 'P');
+      final cid = await PostgresCanvasRepository(h.conn).create(projectId: pid, name: 'C');
+      final nodes = PostgresNodeRepository(h.conn);
+      final edges = PostgresEdgeRepository(h.conn);
+      final src = await nodes.create(canvasId: cid, type: 'image', nodeRole: 'result');
+      final dst = await nodes.create(canvasId: cid, type: 'video', nodeRole: 'config');
+      final edge = await edges.create(
+        canvasId: cid,
+        sourceNodeId: src,
+        targetNodeId: dst,
+        edgeType: 'data',
+        role: 'first_frame',
+      );
+
+      await nodes.softDelete(src);
+      expect(await nodes.hardDelete(src), 0);
+      expect(await nodes.findById(src), isNull);
+      expect((await edges.listByCanvas(cid)).single['id'].toString(), edge);
+      expect((await edges.listIncoming(dst)).single['source_node_id'].toString(), src);
+
+      final snapshot = await PostgresProjectArchiveReader(h.conn).snapshot(pid);
+      final plan = remapArchiveData({
+        'project': jsonSafe(snapshot.project),
+        'canvases': jsonSafe(snapshot.canvases),
+        'nodes': jsonSafe(snapshot.nodes),
+        'edges': jsonSafe(snapshot.edges),
+      }, newId: const Uuid().v4);
+      await PostgresProjectImportWriter(h.conn).writeAll(plan);
+      final copy = await PostgresProjectArchiveReader(h.conn).snapshot(plan.newProjectId);
+      final deleted = copy.nodes.singleWhere((n) => n['deleted_at'] != null);
+      final live = copy.nodes.singleWhere((n) => n['deleted_at'] == null);
+      expect(deleted['id'].toString(), isNot(src));
+      expect(copy.edges.single['source_node_id'].toString(), deleted['id'].toString());
+      expect(copy.edges.single['target_node_id'].toString(), live['id'].toString());
+      expect(copy.edges.single['deleted_at'], isNull);
+      expect(copy.edges.single['role'], 'first_frame');
+
+      await edges.softDelete(edge);
+      expect(await nodes.hardDelete(src), 1);
+      expect(await edges.restore(edge), 0);
     } on _Skip {
       return;
     }

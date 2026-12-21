@@ -27,6 +27,7 @@ import 'package:inkframe/core/models/provider_capabilities.dart' as caps;
 import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_history_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
 import 'package:inkframe/features/canvas/providers/inspector_pending_config.dart';
 import 'package:inkframe/features/canvas/providers/node_inputs.dart';
@@ -39,6 +40,7 @@ import 'package:inkframe/theme/primitives/ink_dashed_slot.dart';
 
 import '../../../_harness/fake_repositories.dart';
 import '../../../_harness/fake_toast_service.dart';
+import '../../../_harness/fake_unit_of_work.dart';
 import '../../../_harness/test_app.dart';
 
 const _kCanvasId = 'canvas-1';
@@ -228,6 +230,9 @@ void main() {
         ),
         nodeRepositoryProvider.overrideWith((ref) async => nodeRepo),
         edgeRepositoryProvider.overrideWith((ref) async => edgeRepo),
+        unitOfWorkProvider.overrideWith(
+          (ref) async => FakeUnitOfWork(FakeRepositoryScope(nodes: nodeRepo, edges: edgeRepo)),
+        ),
         fileResolverServiceProvider.overrideWithValue(_FakeResolver()),
         toastServiceProvider.overrideWithValue(toast),
       ],
@@ -336,7 +341,7 @@ void main() {
     expect((inputs.rows.first.resolution as ResolvedImage).storedPath, 'first.png');
   });
 
-  testWidgets('IN-4.2 未完成、视频、已删除的来源各有原因，文本保持原样', (tester) async {
+  testWidgets('IN-2.7 IN-4.2 未完成、视频、已删除的来源各有原因，文本保持原样', (tester) async {
     final s = await seed(sourceRole: 'config', targetType: CanvasNodeType.image);
     final video = await nodeRepo.create(
       canvasId: _kCanvasId,
@@ -350,7 +355,13 @@ void main() {
       nodeRole: 'config',
       label: 'Notes',
     );
-    for (final id in [video, text, 'missing']) {
+    final picture = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'result',
+      typeConfig: {'image_url': 'reference.png'},
+    );
+    for (final id in [video, text, picture]) {
       await edgeRepo.create(
         canvasId: _kCanvasId,
         sourceNodeId: id,
@@ -359,6 +370,11 @@ void main() {
       );
     }
     await pump(tester, s.target, _imageCaps);
+    final c = containerOf(tester);
+    expect(find.text('Inputs (1/1)'), findsOneWidget);
+    await c.read(canvasNodesControllerProvider(_kCanvasId).notifier).removeNode(picture);
+    await tester.pumpAndSettle();
+    expect(find.text(picture), findsNothing);
     expect(find.text('No finished image yet'), findsOneWidget);
     expect(find.text('Source is a video'), findsOneWidget);
     expect(find.text('Notes'), findsOneWidget);
@@ -371,6 +387,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Source deleted'), findsNothing);
     expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(3));
+
+    final history = c.read(canvasHistoryControllerProvider(_kCanvasId).notifier);
+    expect((await history.undo()).status, CanvasUndoStatus.done);
+    await tester.pumpAndSettle();
+    expect(find.text('Source deleted'), findsOneWidget);
+    expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(4));
   });
 
   testWidgets('IN-4.2 尾帧按上次使用、节点保存和待写补丁切换', (tester) async {

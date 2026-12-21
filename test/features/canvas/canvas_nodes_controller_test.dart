@@ -202,6 +202,7 @@ class _FakeEdgeRepo implements EdgeRepository {
     final id = 'e${rows.length + 1}';
     rows.add({
       'id': id,
+      'edge_type': edgeType,
       'source_node_id': sourceNodeId,
       'target_node_id': targetNodeId,
     });
@@ -727,7 +728,7 @@ void main() {
       expect(repo.softDeleted, contains(b.id));
     });
 
-    test('removeNode 返回撤销令牌：节点 + 级联 edge id（PL-4a）', () async {
+    test('removeNode 保留图像配置出边，撤销令牌只含被删的边', () async {
       await container.read(canvasNodesControllerProvider(canvasId).future);
       final ctrl =
           container.read(canvasNodesControllerProvider(canvasId).notifier);
@@ -750,10 +751,11 @@ void main() {
 
       expect(deletion, isNotNull);
       expect(deletion!.node.id, a.id);
-      expect(deletion.edgeIds, containsAll(<String>[e1, e2]));
+      expect(deletion.edgeIds, [e2]);
+      expect(edgeRepo.rows.single['id'], e1);
     });
 
-    test('restore 复原节点 + 级联 edges，节点回到 state（PL-4a）', () async {
+    test('restore 复原节点，保留的数据边不再写一次', () async {
       await container.read(canvasNodesControllerProvider(canvasId).future);
       final ctrl =
           container.read(canvasNodesControllerProvider(canvasId).notifier);
@@ -779,7 +781,8 @@ void main() {
       await ctrl.restore(deletion!);
 
       expect(repo.restored, contains(a.id));
-      expect(edgeRepo.restored, contains(e1));
+      expect(edgeRepo.restored, isEmpty);
+      expect(edgeRepo.rows.single['id'], e1);
       final state = container.read(canvasNodesControllerProvider(canvasId));
       expect(state.valueOrNull!.any((n) => n.id == a.id), isTrue);
     });
@@ -1094,7 +1097,7 @@ void main() {
       expect(nodeNow(a.id).position, const Offset(4, 4));
     });
 
-    test('removeNodes 一次删三张 + 级联边，返回三个令牌', () async {
+    test('removeNodes 保留指向存活节点的图片输入，删除入边', () async {
       final ctrl = await ready();
       final a = await ctrl.addNode(label: 'A', type: CanvasNodeType.image);
       final b = await ctrl.addNode(label: 'B', type: CanvasNodeType.image);
@@ -1110,12 +1113,37 @@ void main() {
       expect(uowRuns, 1, reason: '三张连同级联边一个事务');
       expect(deletions.map((t) => t.node.id), <String>[c.id, a.id, b.id],
           reason: '令牌顺序 = 入参迭代顺序');
-      expect(deletions[0].edgeIds, <String>[e3]);
-      expect(deletions[1].edgeIds, <String>[e1]);
+      expect(deletions[0].edgeIds, isEmpty);
+      expect(deletions[1].edgeIds, isEmpty);
       expect(deletions[2].edgeIds, <String>[e2]);
       expect(repo.softDeleted.toSet(), <String>{a.id, b.id, c.id});
-      expect(edgeRepo.softDeleted.toSet(), <String>{e1, e2, e3});
+      expect(edgeRepo.softDeleted, [e2]);
+      expect(edgeRepo.rows.map((r) => r['id']), [e1, e3]);
       expect(nodesNow().map((n) => n.id), <String>[d.id]);
+    });
+
+    test('删除图片、文本和视频来源，只保留图片输入', () async {
+      final ctrl = await ready();
+      final target = await ctrl.addNode(label: 'V', type: CanvasNodeType.video);
+      final image = await ctrl.addNode(label: 'A', type: CanvasNodeType.image);
+      final text = await ctrl.addNode(label: 'T', type: CanvasNodeType.text);
+      final video = await ctrl.addNode(label: 'B', type: CanvasNodeType.video);
+      final shot = await ctrl.addNode(label: 'S', type: CanvasNodeType.shot);
+      await ctrl.addNode(
+        label: 'Take',
+        type: CanvasNodeType.image,
+        role: NodeRole.result,
+        sourceNodeId: shot.id,
+        typeConfig: {'image_url': 'images/shot.png'},
+      );
+      final kept = await edge(image.id, target.id);
+      final frame = await edge(shot.id, target.id);
+      final prompt = await edge(text.id, target.id);
+      final clip = await edge(video.id, target.id);
+
+      await ctrl.removeNodes({image.id, text.id, video.id, shot.id});
+      expect(edgeRepo.softDeleted, unorderedEquals([prompt, clip]));
+      expect(edgeRepo.rows.map((r) => r['id']), [kept, frame]);
     });
 
     test('removeNodes 两张互连：共享边只软删一次、只记进一个令牌', () async {
@@ -1168,7 +1196,7 @@ void main() {
       final b = await ctrl.addNode(label: 'B', type: CanvasNodeType.image);
       final c = await ctrl.addNode(label: 'C', type: CanvasNodeType.image);
       final e1 = await edge(a.id, b.id);
-      final e2 = await edge(b.id, c.id);
+      final e2 = await edge(c.id, b.id);
       final deletions = await ctrl.removeNodes(<String>{a.id, b.id});
       expect(nodesNow().map((n) => n.id), <String>[c.id]);
 

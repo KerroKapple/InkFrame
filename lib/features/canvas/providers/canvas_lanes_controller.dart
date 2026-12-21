@@ -15,6 +15,7 @@ import '../../../core/di/repositories.dart';
 import '../../../core/errors/ink_error.dart';
 import '../../../core/interfaces/style_lane_repository.dart';
 import '../../../core/interfaces/unit_of_work.dart';
+import '../models/canvas_node.dart';
 import '../models/style_lane.dart';
 import '../util/lane_dissolve.dart';
 import '../util/lane_geometry.dart';
@@ -243,11 +244,7 @@ class CanvasLanesController
     });
   }
 
-  /// 删除泳道和内容：一个事务里软删道内全部节点（按库查 lane_id，含产物节点）、这些节点的全部入 / 出边
-  /// （去重）、再软删道。道外节点之间的边不动。
-  ///
-  /// 事务内节点与边走 util/node_soft_delete.dart 的 softDeleteNodesWithEdges（先列边去重、再软删边 → 节点），
-  /// 最后软删道。
+  /// 道内节点按库里的归属删除，道外仍在用的图片输入保留。
   /// 提交后边控制器失效、等节点重载完，最后把道从 state 里拿掉。道不在 state 里 ⇒ null、不碰库。
   /// 事务失败 ⇒ state 原样、InkError 上抛。生成中任务的确认与取消在动作层，这里不管。
   Future<LaneContentsDeletion?> deleteLaneWithContents(String laneId) {
@@ -261,11 +258,9 @@ class CanvasLanesController
       final uow = await uowFuture;
       final token = await uow.run<LaneContentsDeletion>((scope) async {
         final rows = await scope.nodes.listByCanvas(canvasId);
-        final nodeIds = <String>[
-          for (final row in rows)
-            if (row.optId(NodeCol.laneId) == laneId) row.reqId(NodeCol.id),
-        ];
-        final edgeIdsOf = await softDeleteNodesWithEdges(scope, nodeIds);
+        final nodes = rows.map(CanvasNodeMapping.fromRow).toList(growable: false);
+        final nodeIds = [for (final n in nodes) if (n.laneId == laneId) n.id];
+        final edgeIdsOf = await softDeleteNodesWithEdges(scope, nodeIds, nodes);
         final edgeIds = <String>[
           for (final ids in edgeIdsOf.values) ...ids,
         ];
