@@ -68,6 +68,7 @@ import 'create_node_menu.dart';
 import 'lane_title_bar.dart';
 import 'lane_toolbar.dart';
 import 'marquee_layer.dart';
+import '../util/canvas_pan.dart';
 import 'stage/node_card_slot.dart';
 import 'stage/stage_edge_layer.dart';
 import 'stage/stage_lane_layer.dart';
@@ -352,9 +353,13 @@ class _CanvasStage extends ConsumerWidget {
     void onEdgeLayerTap(TapDownDetails d) => onBlankPoint(d.localPosition);
 
     void onBlankPan(Offset delta) {
-      // 左乘屏幕位移，不受画布缩放影响。
-      transformController.value =
-          Matrix4.translationValues(delta.dx, delta.dy, 0)..multiply(transformController.value);
+      transformController.value = panCameraBy(
+        current: transformController.value,
+        delta: delta,
+        stage: kStageSize,
+        viewport: ref.read(canvasViewportSizeProvider(canvasId)),
+        boundaryMargin: kCanvasBoundaryMargin,
+      );
     }
 
     // 框选：命中、写回选中都在控制器里；本层只把指针转给它（不 watch 框选状态，拖框不重建舞台）。
