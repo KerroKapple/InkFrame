@@ -1,7 +1,8 @@
 import 'dart:async' show Completer;
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+
+import 'package:flutter/widgets.dart' show Matrix4, Offset, Rect, ValueKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
@@ -9,6 +10,7 @@ import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_selection_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_transform_controller.dart';
 import 'package:inkframe/features/canvas/providers/inspector_tab.dart';
 import 'package:inkframe/features/canvas/providers/left_rail_state.dart';
 import 'package:inkframe/features/canvas/widgets/canvas_inspector_panel.dart';
@@ -216,5 +218,42 @@ void main() {
     nodes.emit(const AsyncData(<CanvasNode>[]));
     await tester.pump();
     expect(c.read(leftRailProvider), const LeftRailState());
+  });
+
+  /// 把卡 a 挪到视口最右边：检查器一出来就会把它挡住。
+  Future<Rect> parkNearRightEdge(WidgetTester tester, ProviderContainer c) async {
+    final transform = c.read(canvasTransformControllerProvider('c1'));
+    final Rect view = tester.getRect(find.byType(CanvasView));
+    final Rect card = tester.getRect(find.byKey(const ValueKey<String>('node-card-a')));
+    transform.value = Matrix4.translationValues(view.right - 20 - card.right, 0, 0)..multiply(transform.value);
+    await tester.pump();
+    return tester.getRect(find.byKey(const ValueKey<String>('node-card-a')));
+  }
+
+  testWidgets('IN-6 检查器出现时挡住了选中的卡，画布左移到刚好露出', (tester) async {
+    final c = await _pump(tester);
+    final Rect before = await parkNearRightEdge(tester, c);
+    c.read(canvasSelectionControllerProvider('c1').notifier).select('a');
+    await tester.pump();
+    await tester.pump();
+    final Rect view = tester.getRect(find.byType(CanvasView));
+    final Rect after = tester.getRect(find.byKey(const ValueKey<String>('node-card-a')));
+    expect(after.right, lessThanOrEqualTo(view.right));
+    expect(after.left, lessThan(before.left));
+    expect(after.top, before.top);
+  });
+
+  testWidgets('IN-6 按着指针时不挪画布，松手才挪', (tester) async {
+    final c = await _pump(tester);
+    final Rect before = await parkNearRightEdge(tester, c);
+    final Rect view = tester.getRect(find.byType(CanvasView));
+    final gesture = await tester.startGesture(view.topLeft + const Offset(200, 200));
+    c.read(canvasSelectionControllerProvider('c1').notifier).select('a');
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const ValueKey<String>('node-card-a'))).left, before.left);
+    await gesture.up();
+    await tester.pump();
+    expect(tester.getRect(find.byKey(const ValueKey<String>('node-card-a'))).left, lessThan(before.left));
   });
 }

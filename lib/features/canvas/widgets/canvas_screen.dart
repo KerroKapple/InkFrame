@@ -44,6 +44,43 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
   String? _canvasId;
   bool? _wasEmpty;
 
+  /// 上一帧检查器显示的节点；为 null 表示检查器不占宽。
+  String? _shownNodeId;
+
+  /// 画布页里按着的指针数。按着时不挪画布（拖着的卡会从指针下跑掉），松手再挪。
+  int _pointersDown = 0;
+  String? _pendingReveal;
+
+  void _onSelection(String canvasId, Set<String> next) {
+    if (_shownNodeId != null || next.length != 1) {
+      _pendingReveal = null;
+      return;
+    }
+    _pendingReveal = next.single;
+    // 指针事件先到卡片、后到这一层的 Listener：按下当场选中时计数还没加上，等这一帧过完再看。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _pointersDown == 0) _reveal(canvasId);
+    });
+  }
+
+  void _reveal(String canvasId) {
+    final String? id = _pendingReveal;
+    _pendingReveal = null;
+    if (id == null || ref.read(currentCanvasIdProvider) != canvasId) return;
+    final CanvasNode? node = ref
+        .read(canvasNodesControllerProvider(canvasId))
+        .valueOrNull
+        ?.where((CanvasNode n) => n.id == id)
+        .firstOrNull;
+    if (node == null) return;
+    revealNodeBesideInspector(ref, canvasId: canvasId, node: node, rightInset: CanvasInspectorPanel.width);
+  }
+
+  void _pointerUp(String? canvasId) {
+    if (_pointersDown > 0) _pointersDown--;
+    if (_pointersDown == 0 && canvasId != null) _reveal(canvasId);
+  }
+
   void _syncRail(String id, AsyncValue<List<CanvasNode>> nodes) {
     if (nodes.isLoading || nodes.hasError || ref.read(currentCanvasIdProvider) != id) return;
     final bool empty = nodes.requireValue.isEmpty;
@@ -78,6 +115,8 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
       ref.watch(inspectorTabProvider.notifier);
       final nodes = canvasNodesControllerProvider(canvasId);
       ref.listen(nodes, (_, next) => _syncRail(canvasId, next));
+      // 检查器从无到有时，选中的卡别被它挤出视口。
+      ref.listen(canvasSelectionControllerProvider(canvasId), (_, Set<String> next) => _onSelection(canvasId, next));
       // 切到已加载的画布时没有新通知，帧后补读，避免构建中写入。
       if (_wasEmpty == null && ref.read(nodes).hasValue) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -86,11 +125,16 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
       }
     }
     final CanvasNode? node = canvasId == null ? null : _inspectedNode(canvasId);
+    _shownNodeId = node?.id;
     final screen = Scaffold(
       backgroundColor: colors.surface2,
       // PL-2：画布快捷键层包裹整行（含 Inspector），autofocus 使按键即时生效；
       // 焦点在 Inspector 文本框时删除/全选让位文本编辑（见 CanvasShortcuts）。
-      body: CanvasShortcuts(
+      body: Listener(
+        onPointerDown: (_) => _pointersDown++,
+        onPointerUp: (_) => _pointerUp(canvasId),
+        onPointerCancel: (_) => _pointerUp(canvasId),
+        child: CanvasShortcuts(
         isActive: widget.isVisible,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -138,6 +182,7 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
             if (canvasId != null && node != null) CanvasInspectorPanel(canvasId: canvasId, node: node),
           ],
         ),
+      ),
       ),
     );
     return CanvasFocusInset(right: node == null ? CanvasInspectorPanel.width : 0, child: screen);
