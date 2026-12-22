@@ -40,9 +40,31 @@ List<CanvasNode> exportableVideoNodes(List<CanvasNode> nodes) => <CanvasNode>[
 List<CanvasNode> orderVideoNodesForExport({
   required List<CanvasNode> allNodes,
   required List<CanvasEdge> edges,
+}) =>
+    resolveVideoExportOrder(allNodes: allNodes, edges: edges).videoNodes;
+
+/// [orderVideoNodesForExport] 的完整结果，导出对话框三样都要：
+/// - `videoNodes`：展示序（即 [orderVideoNodesForExport] 的返回值）；
+/// - `candidatesInCanvasOrder`：同一批产物的画布原序，判「每镜当前 take」用它——缺 created_at 时按候选
+///   列表逆序判新旧，展示序已重排过；
+/// - `alternateSourceIds`：本镜备选的配置 id——某镜 `firstFrameConfigIds` 里非首项、且没被别的镜选中的
+///   配置（被后镜选中的算后镜的首选，照常勾），默认整组不勾。
+({
+  List<CanvasNode> videoNodes,
+  List<CanvasNode> candidatesInCanvasOrder,
+  Set<String> alternateSourceIds,
+}) resolveVideoExportOrder({
+  required List<CanvasNode> allNodes,
+  required List<CanvasEdge> edges,
 }) {
   final exportable = exportableVideoNodes(allNodes);
-  if (exportable.isEmpty) return const <CanvasNode>[];
+  if (exportable.isEmpty) {
+    return (
+      videoNodes: exportable,
+      candidatesInCanvasOrder: exportable,
+      alternateSourceIds: const <String>{},
+    );
+  }
 
   final sources = resolveShotSources(nodes: allNodes, edges: edges);
   final grouped = <String>{};
@@ -53,6 +75,7 @@ List<CanvasNode> orderVideoNodesForExport({
     grouped.addAll(ids);
     chosen.add(ids.first);
   }
+  final alternateSourceIds = grouped.difference(chosen);
 
   final ordered = <CanvasNode>[];
   final taken = <String>{};
@@ -70,7 +93,7 @@ List<CanvasNode> orderVideoNodesForExport({
     addTakes(ids.first);
     // 备选若被后镜选中，留在后镜的镜位。
     for (final id in ids.skip(1)) {
-      if (!chosen.contains(id)) addTakes(id);
+      if (alternateSourceIds.contains(id)) addTakes(id);
     }
   }
 
@@ -83,5 +106,10 @@ List<CanvasNode> orderVideoNodesForExport({
       return byX != 0 ? byX : a.id.compareTo(b.id);
     });
 
-  return ordered..addAll(rest);
+  ordered.addAll(rest);
+  return (
+    videoNodes: ordered,
+    candidatesInCanvasOrder: exportable,
+    alternateSourceIds: alternateSourceIds,
+  );
 }

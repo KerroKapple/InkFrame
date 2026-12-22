@@ -1520,6 +1520,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get exportVideoOlderTake => '旧 take';
 
   @override
+  String get exportVideoAlternateTake => '本镜备选';
+
+  @override
   String get exportVideoMoveUp => '上移';
 
   @override

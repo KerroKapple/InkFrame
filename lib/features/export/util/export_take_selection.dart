@@ -1,5 +1,6 @@
 // 导出默认勾选 = 一镜一条：同一 source 节点名下只默认勾**当前**那个 take
-// （当前 = 固定的 ?? 最新的）。
+// （当前 = 固定的 ?? 最新的）；同一镜从关键帧拉出了几个首帧视频配置时，只有序列播放的那个
+// 配置参与，其余（本镜备选）整组不勾——导出的成片与序列视图播的是同一条。
 //
 // EX-1′ 当年裁定「只改序不改候选集」，于是重跑过的镜在默认导出里重复出现，
 // 用户必须手动取消勾选旧 take（BOARD 194）。本文件收的就是这条。
@@ -47,13 +48,17 @@ import '../../canvas/util/node_artifacts.dart';
 /// 候选集里「每镜当前 take」的节点 id 集合。
 ///
 /// 两个消费点，同一个事实：
-///   - 导出对话框的**默认勾选集**（非当前的 take 默认不勾）；
-///   - 不在集合里的行 = 不是这一镜当前的那条，UI 给「旧 take」标记。
+///   - 导出对话框的**默认勾选集**（非当前的 take、本镜备选默认不勾）；
+///   - 不在集合里的行 = 不是这一镜要导出的那条，UI 给「旧 take」/「本镜备选」标记。
 ///
-/// 注意这是**默认勾选**，不是候选集：旧 take 照样列在对话框里、照样能手动勾回去。
+/// 注意这是**默认勾选**，不是候选集：旧 take 与备选照样列在对话框里、照样能手动勾回去。
 /// 候选集收窄会让「我就是想导出上一版」变成死路，而默认勾选只是省掉一次手动取消。
 ///
-/// [candidates] 应为 `exportableVideoNodes` 过滤后的集合（本函数不再过滤）。
+/// [alternateSourceIds]：本镜备选的配置 id——同一镜从关键帧拉出几个首帧视频配置时序列不播的那几个
+/// （`resolveVideoExportOrder` 算，判据是 `resolveShotSources` 的 `firstFrameConfigIds`），名下 take 整组跳过。
+///
+/// [candidates] 应为 `exportableVideoNodes` 过滤后的集合（本函数不再过滤），且保持**画布原序**：
+/// 缺 created_at 的产物按候选列表逆序判新旧，传重排过的展示序会把最旧的当成最新。
 /// [candidates] 里没有配置节点，所以固定 id 由 [pinnedBySource]（配置节点 id →
 /// 它固定的产物 id，见 `pinnedResultIdsBySource`）显式给；固定的不在候选里
 /// （不是视频 / 已删）时回落最新。
@@ -62,6 +67,7 @@ import '../../canvas/util/node_artifacts.dart';
 Set<String> currentTakeNodeIds(
   List<CanvasNode> candidates, {
   Map<String, String> pinnedBySource = const <String, String>{},
+  Set<String> alternateSourceIds = const <String>{},
 }) {
   final selected = <String>{};
   final seenSources = <String>{};
@@ -71,7 +77,7 @@ Set<String> currentTakeNodeIds(
       selected.add(node.id);
       continue;
     }
-    if (!seenSources.add(source)) continue; // 这一镜已经定过了
+    if (alternateSourceIds.contains(source) || !seenSources.add(source)) continue;
     // 查不到只可能是传进来的节点不满足 resultsFor 的候选条件（非 result /
     // 无产物 url）——那种行本不该出现在导出列表里，退回「勾上它自己」而不是
     // 静默少一行。

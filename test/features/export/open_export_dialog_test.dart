@@ -20,6 +20,8 @@ import 'package:inkframe/core/interfaces/video_export_service.dart';
 import 'package:inkframe/features/app_actions/app_action.dart';
 import 'package:inkframe/features/app_actions/app_action_catalog.dart';
 import 'package:inkframe/features/app_actions/app_action_ids.dart';
+import 'package:inkframe/features/canvas/models/canvas_edge.dart';
+import 'package:inkframe/features/storyboard/util/shot_sources.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
@@ -131,8 +133,10 @@ List<bool?> _checkboxValues(WidgetTester tester) => tester
 Future<void> _pumpAndOpen(
   WidgetTester tester,
   _RecordingVideoExportService service,
-  void Function(BuildContext context, WidgetRef ref) open,
-) async {
+  void Function(BuildContext context, WidgetRef ref) open, {
+  List<CanvasNode>? nodes,
+  List<CanvasEdge> edges = const [],
+}) async {
   late BuildContext captured;
   await pumpInkApp(
     tester,
@@ -149,8 +153,8 @@ Future<void> _pumpAndOpen(
     ),
     overrides: <Override>[
       shellControllerProvider.overrideWith(() => ShellNavigator(initial: _onCanvas)),
-      canvasNodesControllerProvider.overrideWith(() => FakeNodesController(_seed)),
-      canvasEdgesControllerProvider.overrideWith(FakeEdgesController.new),
+      canvasNodesControllerProvider.overrideWith(() => FakeNodesController(nodes ?? _seed)),
+      canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController(edges)),
       videoExportServiceProvider.overrideWithValue(service),
       fileResolverServiceProvider.overrideWithValue(_MissingFileResolver()),
       toastServiceProvider.overrideWithValue(RecordingToastService()),
@@ -193,6 +197,57 @@ Future<void> _expectPinnedTakeSelected(
 }
 
 void main() {
+  testWidgets('IN-1 IN-2 同镜两个首帧视频，直接导出只传首选的固定 take', (tester) async {
+    final service = _RecordingVideoExportService();
+    await _pumpAndOpen(
+      tester,
+      service,
+      (context, ref) => openExportVideoDialogForCanvas(context, ref, _canvasId),
+      nodes: [
+        ..._seed,
+        const CanvasNode(id: 'key', label: 'Key', type: CanvasNodeType.image, canvasId: _canvasId),
+        const CanvasNode(
+          id: 'still',
+          label: 'Still',
+          type: CanvasNodeType.image,
+          role: NodeRole.result,
+          sourceNodeId: 'key',
+          canvasId: _canvasId,
+          typeConfig: {'image_url': 'still.png'},
+        ),
+        const CanvasNode(id: 'end', label: 'End', type: CanvasNodeType.shot, canvasId: _canvasId),
+        const CanvasNode(id: 'alt', label: 'Alt', type: CanvasNodeType.video, canvasId: _canvasId),
+        _videoTake('alternate', 0, DateTime.utc(2025)).copyWith(sourceNodeId: 'alt'),
+      ],
+      edges: [
+        const CanvasEdge(
+          id: 'n',
+          canvasId: _canvasId,
+          sourceNodeId: 'key',
+          targetNodeId: 'end',
+          edgeType: EdgeType.narrative,
+        ),
+        for (final id in ['alt', 'cfg-s1'])
+          CanvasEdge(
+            id: 'frame-$id',
+            canvasId: _canvasId,
+            sourceNodeId: 'still',
+            targetNodeId: id,
+            edgeType: EdgeType.data,
+            role: EdgeRole.firstFrame,
+          ),
+      ],
+    );
+    expect(find.text('alternate'), findsOneWidget);
+    expect(find.text('Alternate for this shot'), findsOneWidget);
+    expect(find.text('Earlier take'), findsNothing);
+    expect(_checkboxValues(tester), [false, true, false]);
+
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    expect(service.lastInputs, ['canvases/c1/videos/old.mp4']);
+  });
+
   testWidgets('直接调 openExportVideoDialogForCanvas（导出标签 / 序列标签）→ 默认勾固定的旧 take',
       (tester) async {
     final service = _RecordingVideoExportService();
@@ -217,5 +272,44 @@ void main() {
       },
     );
     await _expectPinnedTakeSelected(tester, service);
+  });
+
+  testWidgets('IN-5 产物缺 created_at 时默认勾的仍是序列播的那条（判新旧用画布原序，不用展示序）', (tester) async {
+    CanvasNode take(String id, double x) => CanvasNode(
+          id: id,
+          label: id,
+          type: CanvasNodeType.video,
+          role: NodeRole.result,
+          projectId: 'p1',
+          canvasId: _canvasId,
+          sourceNodeId: 'cfg-s1',
+          typeConfig: <String, Object?>{'video_url': 'videos/$id.mp4'},
+          position: Offset(x, 0),
+        );
+    // 都没有 created_at：候选列表里靠后的算新的，序列播 second。
+    final List<CanvasNode> nodes = <CanvasNode>[
+      const CanvasNode(id: 'cfg-s1', label: 'Shot 1', type: CanvasNodeType.video, projectId: 'p1', canvasId: _canvasId),
+      take('first', 100),
+      take('second', 200),
+    ];
+    final String? played =
+        resolveShotSources(nodes: nodes, edges: const <CanvasEdge>[]).shots['cfg-s1']?.artifact?.id;
+    expect(played, 'second');
+
+    final service = _RecordingVideoExportService();
+    await _pumpAndOpen(
+      tester,
+      service,
+      (context, ref) => openExportVideoDialogForCanvas(context, ref, _canvasId),
+      nodes: nodes,
+    );
+    // 展示序新→旧，second 在上；展示序已重排，拿它判新旧会勾成 first。
+    expect(find.text('second'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('second')).dy, lessThan(tester.getTopLeft(find.text('first')).dy));
+    expect(_checkboxValues(tester), <bool?>[true, false]);
+
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    expect(service.lastInputs, <String>['canvases/c1/videos/$played.mp4']);
   });
 }

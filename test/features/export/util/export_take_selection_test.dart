@@ -35,6 +35,25 @@ CanvasNode _take(
 
 void main() {
   group('currentTakeNodeIds', () {
+    test('IN-1 IN-4 只勾首选配置的固定 take，备选即使固定也不勾，孤儿全勾', () {
+      final nodes = [
+        _take('pin', createdAt: DateTime.utc(2025)),
+        _take('new', createdAt: DateTime.utc(2026)),
+        _take('alt-pin', source: 'alt', createdAt: DateTime.utc(2025)),
+        _take('alt-new', source: 'alt', createdAt: DateTime.utc(2026)),
+        _take('one', source: null),
+        _take('two', source: null),
+      ];
+      expect(
+        currentTakeNodeIds(
+          nodes,
+          pinnedBySource: const {'cfg': 'pin', 'alt': 'alt-pin'},
+          alternateSourceIds: const {'alt'},
+        ),
+        {'pin', 'one', 'two'},
+      );
+    });
+
     test('同一镜两个 take → 只勾最新那个（本卡的核心用例）', () {
       final nodes = <CanvasNode>[
         _take('old', createdAt: DateTime.utc(2026, 1, 1)),

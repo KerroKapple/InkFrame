@@ -625,6 +625,7 @@
   "exportVideoOverwriteWarning": "同名文件已存在，导出将覆盖它。",
   "exportVideoCancelExport": "取消导出",
   "exportVideoOlderTake": "旧 take",
+  "exportVideoAlternateTake": "本镜备选",
   "exportVideoMoveUp": "上移",
   "exportVideoMoveDown": "下移",
   "exportVideoStart": "导出",

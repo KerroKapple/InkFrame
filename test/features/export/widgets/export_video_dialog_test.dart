@@ -149,6 +149,7 @@ Future<void> _pumpDialog(
   List<CanvasNode> Function(List<CanvasNode>)? order,
   RecordingToastService? toast,
   Map<String, String> pinnedBySource = const <String, String>{},
+  Set<String> alternateSourceIds = const <String>{},
 }) async {
   // EX-1′ 起排序不在对话框内，走调用方同一条路径 orderVideoNodesForExport
   // （无 narrative 边时等价于旧的 position.x 升序）。[order] 可替换掉这一步，
@@ -175,7 +176,9 @@ Future<void> _pumpDialog(
             ctx,
             projectId: 'p1',
             videoNodes: videoNodes,
+            candidatesInCanvasOrder: exportableVideoNodes(input),
             pinnedBySource: pinnedBySource,
+            alternateSourceIds: alternateSourceIds,
           ),
           child: const Text('open'),
         ),
@@ -294,6 +297,40 @@ void main() {
       expect(cb.value, isTrue);
     }
     expect(find.text('Earlier take'), findsNothing, reason: '没有被顶下去的 take');
+  });
+
+  testWidgets('IN-2 备选的当前 take 即使固定也标为备选，手动勾选后标记不变', (tester) async {
+    final service = _FakeVideoExportService();
+    await _pumpDialog(
+      tester,
+      service: service,
+      nodes: [
+        _videoResult('main', 100, 'main.mp4'),
+        _videoResult('alt', 200, 'alt.mp4', source: 'alt', createdAt: DateTime.utc(2025)),
+        _videoResult('old', 300, 'old.mp4', source: 'alt', createdAt: DateTime.utc(2024)),
+      ],
+      pinnedBySource: const {'alt': 'node-alt'},
+      alternateSourceIds: const {'alt'},
+    );
+    expect(_checkboxValues(tester), [true, false, false]);
+    expect(find.text('Alternate for this shot'), findsOneWidget);
+    expect(find.text('Earlier take'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('Alternate for this shot')).dy,
+      closeTo(tester.getCenter(find.text('alt')).dy, 1),
+    );
+    expect(
+      tester.getCenter(find.text('Earlier take')).dy,
+      closeTo(tester.getCenter(find.text('old')).dy, 1),
+    );
+
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pump();
+    expect(_checkboxValues(tester), [true, true, false]);
+    expect(find.text('Alternate for this shot'), findsOneWidget);
+    await tester.tap(find.text('Export'));
+    await tester.pumpAndSettle();
+    expect(service.lastInputs, ['canvases/c1/videos/main.mp4', 'canvases/c1/videos/alt.mp4']);
   });
 
   // BOARD 194：同一镜重跑过的旧 take 不再默认勾选。
