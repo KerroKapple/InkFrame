@@ -2,7 +2,7 @@ import 'dart:async' show Completer;
 
 import 'package:flutter/services.dart';
 
-import 'package:flutter/widgets.dart' show Matrix4, Offset, Rect, ValueKey;
+import 'package:flutter/widgets.dart' show Matrix4, Offset, Rect, Size, ValueKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
@@ -14,12 +14,15 @@ import 'package:inkframe/features/canvas/providers/canvas_transform_controller.d
 import 'package:inkframe/features/canvas/providers/inspector_tab.dart';
 import 'package:inkframe/features/canvas/providers/left_rail_state.dart';
 import 'package:inkframe/features/canvas/widgets/canvas_inspector_panel.dart';
+import 'package:inkframe/features/canvas/widgets/canvas_screen.dart';
+import 'package:inkframe/features/canvas/widgets/canvas_toolbar.dart';
 import 'package:inkframe/features/canvas/widgets/canvas_view.dart';
 import 'package:inkframe/features/canvas/widgets/inspector_history_panel.dart';
 import 'package:inkframe/features/canvas/widgets/left_rail/canvas_left_rail.dart';
 import 'package:inkframe/features/canvas/widgets/left_rail/left_rail_panel.dart';
 import 'package:inkframe/features/shell/models/shell_state.dart';
 import 'package:inkframe/features/shell/providers/shell_controller.dart';
+import 'package:inkframe/theme/tokens.dart';
 
 import '../../../_harness/fake_canvas.dart';
 import '../../../_harness/shell_app.dart';
@@ -255,5 +258,48 @@ void main() {
     await gesture.up();
     await tester.pump();
     expect(tester.getRect(find.byKey(const ValueKey<String>('node-card-a'))).left, lessThan(before.left));
+  });
+
+  testWidgets('TB-1 检查器出没时浮动工具条不横跳、也不压上检查器', (tester) async {
+    final c = await _pump(tester);
+    final selection = c.read(canvasSelectionControllerProvider('c1').notifier);
+    final Finder toolbar = find.byType(CanvasToolbar);
+    final Rect before = tester.getRect(toolbar);
+
+    selection.select('a');
+    await tester.pump();
+    expect(find.byType(CanvasInspectorPanel), findsOneWidget);
+    expect(tester.getRect(toolbar), before);
+    expect(before.right, lessThanOrEqualTo(tester.getRect(find.byType(CanvasInspectorPanel)).left - InkSpacing.s12));
+
+    selection.clear();
+    await tester.pump();
+    expect(find.byType(CanvasInspectorPanel), findsNothing);
+    expect(tester.getRect(toolbar), before);
+  });
+
+  group('TB-2 CanvasToolbarPlacement', () {
+    const Size bar = Size(440, 40);
+    Offset place(double width, double reserve) =>
+        CanvasToolbarPlacement(rightReserve: reserve).getPositionForChild(Size(width, 800), bar);
+
+    test('放得下就在整块里居中', () {
+      expect(place(1156, 301), const Offset((1156 - 440) / 2, InkSpacing.s12));
+      expect(place(1156, 0), const Offset((1156 - 440) / 2, InkSpacing.s12));
+    });
+
+    test('居中会压上检查器时右沿退到检查器左边 s12', () {
+      expect(place(916, 301), const Offset(916 - 301 - InkSpacing.s12 - 440, InkSpacing.s12));
+    });
+
+    test('舞台比工具条还窄时停在左边 s12，不再往左', () {
+      expect(place(600, 301), const Offset(InkSpacing.s12, InkSpacing.s12));
+    });
+
+    test('检查器出没才重新布局', () {
+      const CanvasToolbarPlacement a = CanvasToolbarPlacement(rightReserve: 301);
+      expect(a.shouldRelayout(const CanvasToolbarPlacement(rightReserve: 301)), isFalse);
+      expect(a.shouldRelayout(const CanvasToolbarPlacement(rightReserve: 0)), isTrue);
+    });
   });
 }

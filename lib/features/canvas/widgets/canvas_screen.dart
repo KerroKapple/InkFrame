@@ -7,6 +7,8 @@
 // 工具条与右下 32×32 加号已撤，它们的动作全部并进浮动工具条（canvas_toolbar.dart）。
 //
 // 【Scaffold 保留】外壳根 Scaffold 之下的 nested Scaffold，只提供画布区的底色与 Material 祖先。
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -146,6 +148,13 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
             Expanded(
               child: Stack(
                 children: <Widget>[
+                  Positioned.fill(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Expanded(
+                          child: Stack(
+                            children: <Widget>[
                   const Positioned.fill(child: CanvasView()),
                   if (canvasId != null) ...<Widget>[
                     Positioned(
@@ -167,19 +176,29 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
                       canvasId: canvasId,
                       visible: widget.isVisible,
                     ),
-                    // 最后画：压在舞台浮层（连线提示等）之上，那些浮层的 top 已让出
-                    // 工具条的高度（InkToolbarSize.stageTopInset）。
-                    Positioned(
-                      top: InkSpacing.s12,
-                      left: 0,
-                      right: 0,
-                      child: Center(child: CanvasToolbar(canvasId: canvasId)),
-                    ),
                   ],
+                            ],
+                          ),
+                        ),
+                        if (canvasId != null && node != null) CanvasInspectorPanel(canvasId: canvasId, node: node),
+                      ],
+                    ),
+                  ),
+                  // 最后画：压在舞台浮层（连线提示等）之上，那些浮层的 top 已让出工具条的高度
+                  // （InkToolbarSize.stageTopInset）。按「舞台 + 检查器」整块居中：点选 / 取消时检查器出没，
+                  // 工具条不跟着横跳；窄到会压上检查器时才往左让。
+                  if (canvasId != null)
+                    Positioned.fill(
+                      child: CustomSingleChildLayout(
+                        delegate: CanvasToolbarPlacement(
+                          rightReserve: node == null ? 0 : CanvasInspectorPanel.width,
+                        ),
+                        child: CanvasToolbar(canvasId: canvasId),
+                      ),
+                    ),
                 ],
               ),
             ),
-            if (canvasId != null && node != null) CanvasInspectorPanel(canvasId: canvasId, node: node),
           ],
         ),
       ),
@@ -187,4 +206,26 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> {
     );
     return CanvasFocusInset(right: node == null ? CanvasInspectorPanel.width : 0, child: screen);
   }
+}
+
+/// 浮动工具条的位置：在「舞台 + 检查器」整块里水平居中、离顶 s12。检查器出现时（[rightReserve] = 它的宽度）
+/// 居中会压上检查器的话，改为右沿离检查器 s12；再窄也不越过左边 s12（工具条比舞台还宽时照旧居中溢出）。
+class CanvasToolbarPlacement extends SingleChildLayoutDelegate {
+  const CanvasToolbarPlacement({required this.rightReserve});
+
+  final double rightReserve;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final double centered = (size.width - childSize.width) / 2;
+    final double maxLeft = size.width - rightReserve - InkSpacing.s12 - childSize.width;
+    final double x = centered <= maxLeft ? centered : math.max(maxLeft, math.min(centered, InkSpacing.s12));
+    return Offset(x, InkSpacing.s12);
+  }
+
+  @override
+  bool shouldRelayout(CanvasToolbarPlacement oldDelegate) => oldDelegate.rightReserve != rightReserve;
 }
