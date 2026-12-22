@@ -156,3 +156,6 @@ jobs:
       # fetch-binaries.sh 回归测试（PKG-2A：upstream/bucket 双模式，curl/brew 全 PATH-stub 零网络）。
       - name: fetch-binaries.sh regression test
         run: bash test/scripts/fetch_binaries_test.sh
+      # release.yml publish 任务「Release 是否已存在」那一步（决定要不要再生成发布说明），假 gh 跑两种情况。
+      - name: release.yml existing-release step test
+        run: bash test/scripts/release_existing_step_test.sh

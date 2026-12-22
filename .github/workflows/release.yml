@@ -5,8 +5,7 @@
 # 与 scripts/release-tag.sh 的分工：
 #   人工路径 = 合入 release(vX) PR → 跑 scripts/release-tag.sh（校验守卫 + 打 tag + push +
 #   gh release create --generate-notes）。tag 一旦推上来即触发本 workflow：构建双平台、
-#   （有凭据时）签名/公证/打包、把产物附到同一个 Release。softprops/action-gh-release 幂等：
-#   release 已存在则更新并追加资产，不覆盖 release-tag.sh 生成的 notes。
+#   （有凭据时）签名/公证/打包、把产物附到同一个 Release，保留已有发布说明。
 #
 # 「证书/存储就绪前」一切可跑：
 #   - PG 二进制 fetch：默认 upstream 直拉（PKG-2A 方案 A——Windows=EDB 官方 zip 按
@@ -83,7 +82,7 @@ jobs:
       - name: flutter test (exclude pg + golden)
         run: flutter test --exclude-tags "pg || golden"
       - name: flutter build macos (release)
-        run: flutter build macos --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+        run: flutter build macos --release --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" --dart-define=INKFRAME_BUILD_NAME="$BUILD_NAME"
       - name: zip unsigned .app (always uploadable)
         run: |
           mkdir -p dist
@@ -149,7 +148,7 @@ jobs:
         run: flutter test --exclude-tags "pg || golden"
       - name: flutter build windows (release)
         shell: pwsh
-        run: flutter build windows --release --build-name="$env:BUILD_NAME" --build-number="$env:BUILD_NUMBER"
+        run: flutter build windows --release --build-name="$env:BUILD_NAME" --build-number="$env:BUILD_NUMBER" --dart-define=INKFRAME_BUILD_NAME="$env:BUILD_NAME"
       - name: zip unsigned Release dir (always uploadable)
         shell: pwsh
         run: |
@@ -196,12 +195,24 @@ jobs:
           find . -type f ! -name checksums.txt -print0 | sort -z \
             | xargs -0 sha256sum | sed 's|\./||' > checksums.txt
           cat checksums.txt
+      # release-tag.sh 已用 --generate-notes 建好 Release。Release 已存在时再让下一步生成说明，GitHub 会把
+      # 已有正文放在前面、后面再接一份新生成的（alpha.11 / alpha.12 的正文里都是两份 PR 列表），所以只在
+      # Release 还不存在（直接 push tag、没走脚本）时生成。test/scripts/release_existing_step_test.sh 跑这一步。
+      - name: check for existing release
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: attach artifacts to release
         uses: softprops/action-gh-release@v2
         with:
-          # release-tag.sh 已用 --generate-notes 建好 Release；此处幂等更新并追加资产。
-          # 不设 body → 不覆盖既有 notes。Release 不存在时（直接 tag push 未走脚本）则创建。
-          generate_release_notes: true
+          # 只在新建 Release 时生成说明（见上一步）。
+          generate_release_notes: ${{ steps.existing.outputs.exists != 'true' }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           files: dist/**/*
