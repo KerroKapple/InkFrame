@@ -13,8 +13,6 @@ import 'package:inkframe/core/di/repositories.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/interfaces/node_repository.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
-import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
-import 'package:inkframe/features/canvas/providers/canvas_selection_controller.dart';
 import 'package:inkframe/features/canvas/providers/inspector_submit_controller.dart';
 import 'package:inkframe/features/canvas/widgets/canvas_inspector_panel.dart';
 import 'package:inkframe/features/canvas/widgets/inspector_auto_save_row.dart';
@@ -145,30 +143,14 @@ void main() {
   });
 
   testWidgets('检查器面板挂了自动保存失败行（选中节点时）', (tester) async {
-    final InMemoryNodeRepository nodes = InMemoryNodeRepository();
-    final String id = await nodes.create(
-      canvasId: canvasId,
-      type: CanvasNodeType.shot.name,
-      nodeRole: NodeRole.config.name,
-    );
     await pumpInkApp(
       tester,
-      const Scaffold(body: CanvasInspectorPanel(canvasId: canvasId)),
-      overrides: <Override>[
-        nodeRepositoryProvider.overrideWith((ref) async => nodes),
-        loggerProvider.overrideWithValue(logger),
-      ],
+      const Scaffold(body: CanvasInspectorPanel(canvasId: canvasId, node: shotNode)),
+      overrides: overrides(),
     );
-    final ProviderContainer container = ProviderScope.containerOf(
-      tester.element(find.byType(CanvasInspectorPanel)),
-    );
-    await container.read(canvasNodesControllerProvider(canvasId).future);
-    container
-        .read(canvasSelectionControllerProvider(canvasId).notifier)
-        .select(id);
     await tester.pumpAndSettle();
 
-    expect(find.byType(InspectorAutoSaveRow), findsOneWidget,
+    expect(tester.widget<InspectorAutoSaveRow>(find.byType(InspectorAutoSaveRow)).nodeId, shotNodeId,
         reason: '失败面必须真的接在用户看得见的那一层上');
   });
 }

@@ -2075,9 +2075,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inspectorHistoryEmpty => 'Nothing generated yet';
 
   @override
-  String get inspectorNoSelection => 'Select a node to edit its parameters';
-
-  @override
   String get inspectorHintFollowsSelection =>
       'Parameters follow the selected node';
 

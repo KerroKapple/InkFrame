@@ -781,7 +781,6 @@
   "@inspectorHistorySeed": { "placeholders": { "seed": { "type": "int" } } },
   "inspectorHistoryInUse": "在用",
   "inspectorHistoryEmpty": "还没有生成过",
-  "inspectorNoSelection": "选中一个节点以编辑参数",
   "inspectorHintFollowsSelection": "参数随选中节点切换",
   "taskCapsuleRunning": "生成中 {count}",
   "@taskCapsuleRunning": { "placeholders": { "count": { "type": "int" } } },

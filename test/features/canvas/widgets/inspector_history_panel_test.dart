@@ -375,7 +375,8 @@ void main() {
       }
       final ProviderContainer c = readShellContainer(tester);
 
-      // 先切到历史页再选中：选中配置节点时属性页的视频检查器不在本用例的范围里。
+      c.read(canvasSelectionControllerProvider('c1').notifier).select('v2');
+      await tester.pump();
       await tester.tap(find.byKey(CanvasInspectorPanel.tabKey(InspectorTab.history)));
       await tester.pump();
       c.read(canvasSelectionControllerProvider('c1').notifier).select('vcfg');

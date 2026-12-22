@@ -1070,7 +1070,6 @@
     "description": "Inspector History tab — marks a take that feeds another node downstream (as its first frame, last frame or reference)"
   },
   "inspectorHistoryEmpty": "Nothing generated yet",
-  "inspectorNoSelection": "Select a node to edit its parameters",
   "inspectorHintFollowsSelection": "Parameters follow the selected node",
   "taskCapsuleRunning": "Generating {count}",
   "@taskCapsuleRunning": {

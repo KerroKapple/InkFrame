@@ -3686,12 +3686,6 @@ abstract class AppLocalizations {
   /// **'Nothing generated yet'**
   String get inspectorHistoryEmpty;
 
-  /// No description provided for @inspectorNoSelection.
-  ///
-  /// In en, this message translates to:
-  /// **'Select a node to edit its parameters'**
-  String get inspectorNoSelection;
-
   /// No description provided for @inspectorHintFollowsSelection.
   ///
   /// In en, this message translates to:

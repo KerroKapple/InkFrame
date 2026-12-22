@@ -162,8 +162,8 @@ void main() {
       ],
       nodes: const <CanvasNode>[_far],
     );
-    final Offset stage = tester.getCenter(find.byType(CanvasView));
-    expect((_cardCenter(tester, 'far') - stage).distance, greaterThan(200), reason: '前置：卡片一开始远离视口中心');
+    final Offset before = tester.getCenter(find.byType(CanvasView));
+    expect((_cardCenter(tester, 'far') - before).distance, greaterThan(200), reason: '前置：卡片一开始远离视口中心');
 
     await _openTasks(tester);
     await tester.tap(find.byKey(ShellTaskPopover.locateKey('j1')));
@@ -172,6 +172,7 @@ void main() {
 
     expect(c.read(canvasSelectionControllerProvider('c1')), <String>{'far'});
     final Offset card = _cardCenter(tester, 'far');
+    final Offset stage = tester.getCenter(find.byType(CanvasView));
     expect(card.dx, closeTo(stage.dx, 1));
     expect(card.dy, closeTo(stage.dy, 1));
   }, timeout: const Timeout(Duration(seconds: 30)));

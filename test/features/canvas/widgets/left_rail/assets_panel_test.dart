@@ -512,11 +512,9 @@ void main() {
             matching: find.text(text),
           );
 
-      // 检查器切到历史页，选中 Harbor。
-      await tester.tap(find.byKey(CanvasInspectorPanel.tabKey(InspectorTab.history)));
-      await tester.pump();
       c.read(canvasSelectionControllerProvider(cv).notifier).select(harbor);
       await tester.pump();
+      await tester.tap(find.byKey(CanvasInspectorPanel.tabKey(InspectorTab.history)));
       await tester.pump();
 
       // 历史页只数 result 节点：1 月 3 日那张是 take 2。素材页同一张也是 take 2（不是把三格 slot 也数进去的 take 5）。
