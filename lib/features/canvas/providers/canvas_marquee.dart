@@ -26,7 +26,7 @@ import 'canvas_transform_controller.dart';
 import 'lane_collapse_controller.dart';
 import 'selected_edge_controller.dart';
 
-/// 屏幕逻辑 px：按下到松手挪动没到它 = 点（KeyMap「4px 内松开算点」）；到了就起框。
+/// 左键拖动阈值（屏幕逻辑像素），达到后平移或框选。
 const double kMarqueeClickSlop = 4;
 
 /// 一次框选的快照。框是舞台坐标：起点钉在世界里，缩放 / 平移时框跟着内容走。
@@ -91,7 +91,7 @@ MarqueeMode marqueeModeFor({
   return MarqueeMode.replace;
 }
 
-/// 按此刻按住的修饰键与当前平台取选择方式（起框时与修饰键变化时用）。
+/// 按当前平台和修饰键判断左拖是否框选，以及框选时的选择方式。
 MarqueeMode currentMarqueeMode() {
   final HardwareKeyboard keyboard = HardwareKeyboard.instance;
   return marqueeModeFor(

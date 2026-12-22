@@ -1,28 +1,4 @@
-// 框选（Selection 稿「框选与加减选 · 选择工具下在空白处拖」）接到画布上：
-//
-//   - 鼠标左键拖空白 = 框选（碰到就算），相机不动；拖到一半出框与「已选 N」，松手框收起、选中保留。
-//   - Shift 拖 = 加选；Ctrl（mac 用 ⌘）拖 = 反选；拖到一半按修饰键立即生效。
-//   - Esc：收框并恢复按下前的选中，再按一次才清空；收框后继续拖 / 松手什么都不变。指针被取消同 Esc。
-//   - 挪动不到 4px 松手 = 点空白（清空选中 / 点中连线）；抬起时才报出挪动（move 被合并）按一次完整框选算。
-//   - 连线模式、平移工具 / 按住空格、右键拖、中键拖、触摸拖：都不起框，拖的是画布；右键单击照常开菜单。
-//   - 折叠道里的卡框不中；泳道底色上起拖也是框选，标题栏上起拖不是。
-//   - 贴边自动平移：指针停在视口右缘内，相机一帧帧往右看，视口外的卡被框进来。
-//   - 双击空白仍开新建菜单。
-//
-// 变异对照（派工单「变异点」）：
-//   1 识别器阈值 kMarqueeClickSlop 改 0 ⇒「移动 3px 松手」红（松手前无框那句）
-//   2 识别器不在按下时 resolve(accepted) ⇒「框住 a、b」红（先挪 3px，InteractiveViewer 过了它的 2px 平移阈值先抢走）
-//   3 去掉 kind == mouse ⇒「触摸单指拖空白」红
-//   4 去掉 buttons == kPrimaryButton ⇒「右键拖空白」红
-//   5 StageMarqueeDetector.enabled 恒 true ⇒「连线模式下拖空白」红
-//   6 点的回调直接调 onEmptyTap ⇒「点在连线上」红
-//   7 marqueeModeFor 在 mac 上把 control 当反选 / 删掉 meta 判断 ⇒「mac：⌘ 拖框」红
-//   8 MarqueeLayer 不监听键盘 ⇒「拖到一半按下 Shift」红
-//   9 cancel 不恢复 before ⇒「Esc」红（另有 providers/canvas_marquee_test）
-//  10 Esc 档登记成 selection / 不登记 ⇒「Esc」红（再按 Esc 才清空那句）
-//  11 收框后 update 又起框 ⇒「Esc」红（继续移动 / 松手那句）
-//  12 marqueeHits 不传 collapsedLaneIds ⇒「折叠道里的卡框不中」红
-//  13 自动平移 Ticker 不启动 ⇒「贴边自动平移」红
+// 空白处左拖平移，修饰键加左拖或右拖框选。右键单击与框选共用点击容差。
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -42,6 +18,7 @@ import 'package:inkframe/features/canvas/providers/lane_collapse_controller.dart
 import 'package:inkframe/features/canvas/providers/link_mode_controller.dart';
 import 'package:inkframe/features/canvas/providers/selected_edge_controller.dart';
 import 'package:inkframe/features/canvas/util/canvas_extent.dart';
+import 'package:inkframe/features/canvas/util/canvas_zoom.dart';
 import 'package:inkframe/features/canvas/util/edge_hit_test.dart';
 import 'package:inkframe/features/canvas/util/lane_geometry.dart';
 import 'package:inkframe/features/canvas/util/viewport_focus.dart';
@@ -182,12 +159,14 @@ void _select(ProviderContainer c, Set<String> ids) =>
     c.read(canvasSelectionControllerProvider('c1').notifier).replace(ids);
 
 final Finder _frame = find.byKey(MarqueeLayer.frameKey);
+final Finder _grabbing = find.byWidgetPredicate(
+  (w) => w is MouseRegion && w.cursor == SystemMouseCursors.grabbing,
+);
 
 Finder _inMarquee(String text) =>
     find.descendant(of: find.byType(MarqueeLayer), matching: find.text(text));
 
-/// 从 [from] 往 [to] 方向挪 3px 的那一点：先过 InteractiveViewer 的鼠标平移阈值（2px）、不到框选阈值（4px）。
-/// 识别器若不在按下时就胜出，InteractiveViewer 在这一步就把手势抢走了。
+/// 先挪 3px，超过视口平移阈值，未到左键拖动阈值。
 Offset _nudge(Offset from, Offset to) {
   final Offset d = to - from;
   return from + d / d.distance * 3;
@@ -216,9 +195,18 @@ Future<void> _mouseDrag(
   await tester.pumpAndSettle();
 }
 
-/// 鼠标左键在 [from] 按下、挪到 [to]，不松手。
-Future<TestGesture> _mouseHold(WidgetTester tester, Offset from, Offset to) async {
-  final TestGesture g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+/// 按下后拖到 [to]，不松手。
+Future<TestGesture> _mouseHold(
+  WidgetTester tester,
+  Offset from,
+  Offset to, {
+  int buttons = kSecondaryMouseButton,
+}) async {
+  final TestGesture g = await tester.startGesture(
+    from,
+    kind: PointerDeviceKind.mouse,
+    buttons: buttons,
+  );
   addTearDown(g.removePointer);
   await g.moveTo(_nudge(from, to));
   await g.moveTo(to);
@@ -227,21 +215,70 @@ Future<TestGesture> _mouseHold(WidgetTester tester, Offset from, Offset to) asyn
 }
 
 void main() {
-  testWidgets('左键拖空白框住 a、b：两张被选中，相机不动', (tester) async {
+  testWidgets('IN-1 IN-2 放大后左拖空白：相机跟随全部屏幕位移，保留选中', (tester) async {
     final ProviderContainer c = await _pump(tester);
+    _select(c, <String>{'c'});
+    final InteractiveViewer viewer = tester.widget(find.byType(InteractiveViewer));
+    viewer.transformationController!.value = zoomedTransform(
+      current: _camera(tester),
+      factor: 2,
+      viewportSize: tester.getSize(find.byType(InteractiveViewer)),
+    );
+    await tester.pump();
+    final Offset from = _screen(tester, const Offset(700, 350));
+    const Offset delta = Offset(-80, 60);
+
+    await _mouseDrag(tester, from, from + delta, beforeRelease: () async {
+      expect(_grabbing, findsOneWidget);
+      expect(_frame, findsNothing);
+      expect(_selection(c), <String>{'c'});
+      expect(_screen(tester, const Offset(700, 350)), from + delta);
+    });
+
+    expect(_grabbing, findsNothing);
+    expect(_selection(c), <String>{'c'});
+    expect(_screen(tester, const Offset(700, 350)), from + delta);
+  });
+
+  testWidgets('IN-1 IN-3 左键按下后才按 Shift 仍平移，取消时恢复光标', (tester) async {
+    final ProviderContainer c = await _pump(tester);
+    _select(c, <String>{'c'});
+    const Offset point = Offset(80, 80);
+    final Offset from = _screen(tester, point);
+    final TestGesture g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+    addTearDown(g.removePointer);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await g.moveBy(const Offset(70, 70));
+    await tester.pump();
+    expect(_screen(tester, point), from + const Offset(70, 70));
+    expect(_grabbing, findsOneWidget);
+    expect(_frame, findsNothing);
+
+    await g.cancel();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(_grabbing, findsNothing);
+    expect(_selection(c), <String>{'c'});
+  });
+
+  testWidgets('IN-4 右拖空白框住 a、b：替换选中，相机不动，不开菜单', (tester) async {
+    final ProviderContainer c = await _pump(tester);
+    _select(c, <String>{'c'});
     final Matrix4 before = _camera(tester);
 
     await _mouseDrag(
       tester,
       _screen(tester, const Offset(80, 80)), // a 左上外 20px
       _screen(tester, const Offset(450, 150)), // b 右下内侧
+      buttons: kSecondaryMouseButton,
     );
 
     expect(_selection(c), <String>{'a', 'b'});
-    expect(_camera(tester), before, reason: '左键拖空白是框选，不再拖画布');
+    expect(_camera(tester), before);
+    expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
   });
 
-  testWidgets('拖动中出框与「已选 2」；松手框消失、选中保留', (tester) async {
+  testWidgets('IN-4 右拖中出框与「已选 2」；松手框消失、选中保留', (tester) async {
     final ProviderContainer c = await _pump(tester);
     final TestGesture g = await _mouseHold(
       tester,
@@ -263,18 +300,19 @@ void main() {
     expect(_selection(c), <String>{'a', 'b'});
   });
 
-  testWidgets('只碰到一角也选中（Q1-A）', (tester) async {
+  testWidgets('IN-4 右拖只碰到一角也选中（Q1-A）', (tester) async {
     final ProviderContainer c = await _pump(tester);
     // b = (400..624, 100..291)：框只压住它右下角 4×6 那一小块。
     await _mouseDrag(
       tester,
       _screen(tester, const Offset(700, 330)),
       _screen(tester, const Offset(620, 285)),
+      buttons: kSecondaryMouseButton,
     );
     expect(_selection(c), <String>{'b'});
   });
 
-  testWidgets('Shift 拖框 = 加选', (tester) async {
+  testWidgets('IN-3 Shift + 左拖加选', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'c'});
     await tester.pump();
@@ -290,29 +328,31 @@ void main() {
     expect(_selection(c), <String>{'a', 'c'});
   });
 
-  testWidgets('Windows：Ctrl 拖框 = 反选', (tester) async {
+  testWidgets('IN-3 IN-4 Windows：Ctrl + 左拖或右拖都反选', (tester) async {
     final ProviderContainer c = await _pump(tester);
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
-      _select(c, <String>{'a', 'b'});
-      await tester.pump();
-
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      // 框住 b、c（不碰 a）。
-      await _mouseDrag(
-        tester,
-        _screen(tester, const Offset(650, 250)),
-        _screen(tester, const Offset(450, 520)),
-      );
+      for (final int buttons in <int>[kPrimaryMouseButton, kSecondaryMouseButton]) {
+        _select(c, <String>{'a', 'b'});
+        await tester.pump();
+        // 框住 b、c（不碰 a）。
+        await _mouseDrag(
+          tester,
+          _screen(tester, const Offset(650, 250)),
+          _screen(tester, const Offset(450, 520)),
+          buttons: buttons,
+        );
+        expect(_selection(c), <String>{'a', 'c'});
+        expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
+      }
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-
-      expect(_selection(c), <String>{'a', 'c'});
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });
 
-  testWidgets('mac：⌘ 拖框 = 反选；Ctrl 不算反选', (tester) async {
+  testWidgets('IN-1 IN-3 mac：⌘ + 左拖反选，Ctrl + 左拖平移', (tester) async {
     final ProviderContainer c = await _pump(tester);
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
@@ -329,6 +369,7 @@ void main() {
 
       _select(c, <String>{'a', 'b'});
       await tester.pump();
+      final Matrix4 before = _camera(tester);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await _mouseDrag(
         tester,
@@ -336,13 +377,14 @@ void main() {
         _screen(tester, const Offset(450, 520)),
       );
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      expect(_selection(c), <String>{'b', 'c'}, reason: 'mac 上 Ctrl 不参与：按替换算');
+      expect(_selection(c), <String>{'a', 'b'});
+      expect(_camera(tester), isNot(before));
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });
 
-  testWidgets('拖到一半按下 Shift：不动指针也立即变加选', (tester) async {
+  testWidgets('IN-4 右拖到一半按下 Shift：不动指针也立即变加选', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'c'});
     await tester.pump();
@@ -365,7 +407,7 @@ void main() {
     expect(_selection(c), <String>{'a', 'c'});
   });
 
-  testWidgets('Esc：框收起，选中恢复成按下前；再按 Esc 才清空', (tester) async {
+  testWidgets('IN-9 右拖中按 Esc 恢复选中，再按 Esc 才清空', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'c'});
     await tester.pump();
@@ -390,13 +432,14 @@ void main() {
     await g.up();
     await tester.pumpAndSettle();
     expect(_selection(c), <String>{'c'}, reason: '松手不算点空白，不清空');
+    expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump();
     expect(_selection(c), isEmpty, reason: '再按一次 Esc 才清空选中');
   });
 
-  testWidgets('框选中指针被取消：与 Esc 一样恢复按下前的选中', (tester) async {
+  testWidgets('IN-9 右拖中指针被取消：与 Esc 一样恢复按下前的选中', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'c'});
     await tester.pump();
@@ -414,7 +457,7 @@ void main() {
     expect(_frame, findsNothing);
   });
 
-  testWidgets('移动 3px 松手 = 点空白：清空选中', (tester) async {
+  testWidgets('IN-2 左键移动 3px，松手时才清空选中', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'a'});
     await tester.pump();
@@ -427,7 +470,9 @@ void main() {
     addTearDown(g.removePointer);
     await g.moveBy(const Offset(3, 0));
     await tester.pump();
-    expect(_frame, findsNothing, reason: '没过 4px：还不是框选');
+    expect(_frame, findsNothing);
+    expect(_selection(c), <String>{'a'});
+    expect(_camera(tester), before);
 
     await g.up();
     await tester.pumpAndSettle();
@@ -435,8 +480,9 @@ void main() {
     expect(_camera(tester), before);
   });
 
-  testWidgets('移动 5px 就起框', (tester) async {
+  testWidgets('IN-3 Shift + 左拖移动 5px 就起框，松开 Shift 仍在框选', (tester) async {
     await _pump(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     final TestGesture g = await tester.startGesture(
       _screen(tester, const Offset(900, 600)),
       kind: PointerDeviceKind.mouse,
@@ -445,14 +491,16 @@ void main() {
     await g.moveBy(const Offset(5, 0));
     await tester.pump();
     expect(_frame, findsOneWidget);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(_frame, findsOneWidget);
 
     await g.up();
     await tester.pumpAndSettle();
     expect(_frame, findsNothing);
   });
 
-  // 主 Agent 决定 2 → A：平台把 move 合并掉，抬起事件直接带着挪出去的位置来——按一次完整框选算，不算点。
-  testWidgets('抬起时才报出挪动（move 被合并）：按一次完整框选处理，不算点', (tester) async {
+  testWidgets('IN-4 右键抬起时才报出挪动：完整框选，不开菜单', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'a'});
     await tester.pump();
@@ -461,7 +509,7 @@ void main() {
       pointer: 71,
       device: 71,
       kind: PointerDeviceKind.mouse,
-      buttons: kPrimaryButton,
+      buttons: kSecondaryButton,
       position: _screen(tester, const Offset(700, 330)),
     ));
     await tester.sendEventToBinding(PointerUpEvent(
@@ -473,10 +521,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(_selection(c), <String>{'b'}, reason: '框压住 b 的右下角；按点算的话会清空');
+    expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
     expect(_frame, findsNothing);
   });
 
-  testWidgets('点在连线上（< 4px）：选中这条连线', (tester) async {
+  testWidgets('IN-2 连线上左拖保留选中，单击才选中连线', (tester) async {
     final ProviderContainer c = await _pump(
       tester,
       edges: const <CanvasEdge>[
@@ -489,8 +538,14 @@ void main() {
         ),
       ],
     );
-    final Offset mid = _screen(tester, edgeMidpoint(source: _a, target: _b));
+    _select(c, <String>{'c'});
+    final Offset world = edgeMidpoint(source: _a, target: _b);
+    final Offset start = _screen(tester, world);
+    await _mouseDrag(tester, start, start + const Offset(50, 20));
+    expect(_selection(c), <String>{'c'});
+    expect(c.read(selectedEdgeControllerProvider('c1')), isNull);
 
+    final Offset mid = _screen(tester, world);
     final TestGesture g = await tester.startGesture(mid, kind: PointerDeviceKind.mouse);
     await g.moveBy(const Offset(1, 0));
     await g.up();
@@ -500,25 +555,51 @@ void main() {
     expect(c.read(selectedEdgeControllerProvider('c1')), 'e1');
   });
 
-  testWidgets('连线模式下拖空白：不起框', (tester) async {
-    final ProviderContainer c = await _pump(tester);
-    _select(c, <String>{'b'});
-    c.read(linkModeControllerProvider('c1').notifier).start('a');
-    await tester.pump();
-    final Set<String> before = _selection(c);
+  for (final (drag, buttons, shift) in const [
+    ('左拖', kPrimaryMouseButton, false),
+    ('Shift + 左拖', kPrimaryMouseButton, true),
+    ('右拖', kSecondaryMouseButton, false),
+  ]) {
+    testWidgets('IN-7 连线模式下 $drag 空白交给视口，退出后再由舞台接手', (tester) async {
+      final ProviderContainer c = await _pump(tester);
+      _select(c, <String>{'b'});
+      c.read(linkModeControllerProvider('c1').notifier).start('a');
+      await tester.pump();
+      final Matrix4 before = _camera(tester);
+      const Offset from = Offset(900, 600);
+      const Offset to = Offset(980, 650);
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await _mouseDrag(
+        tester,
+        from,
+        to,
+        buttons: buttons,
+        beforeRelease: () async {
+          expect(_frame, findsNothing);
+          expect(_grabbing, findsNothing);
+        },
+      );
+      expect(_camera(tester), isNot(before));
+      expect(_selection(c), <String>{'b'});
+      expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
 
-    await _mouseDrag(
-      tester,
-      _screen(tester, const Offset(900, 600)),
-      _screen(tester, const Offset(980, 650)),
-      beforeRelease: () async => expect(_frame, findsNothing),
-    );
+      c.read(linkModeControllerProvider('c1').notifier).cancel();
+      await tester.pump();
+      final bool pan = !shift && buttons == kPrimaryMouseButton;
+      await _mouseDrag(
+        tester,
+        from,
+        to,
+        buttons: buttons,
+        beforeRelease: () async {
+          expect(pan ? _grabbing : _frame, findsOneWidget);
+        },
+      );
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    });
+  }
 
-    expect(_frame, findsNothing);
-    expect(_selection(c), before);
-  });
-
-  testWidgets('折叠道里的卡框不中', (tester) async {
+  testWidgets('IN-4 右拖框不中折叠道里的卡', (tester) async {
     final ProviderContainer c = await _pump(
       tester,
       nodes: const <CanvasNode>[_a, _b, _c, _d],
@@ -542,6 +623,7 @@ void main() {
       tester,
       _stageToScreen(tester, open.bottomRight + const Offset(30, 60)),
       _stageToScreen(tester, open.center),
+      buttons: kSecondaryMouseButton,
     );
     expect(_selection(c), <String>{'d'}, reason: '前提：没折叠时框得中 d');
 
@@ -552,19 +634,27 @@ void main() {
       tester,
       _stageToScreen(tester, folded.bottomRight + const Offset(30, 60)),
       _stageToScreen(tester, folded.center),
+      buttons: kSecondaryMouseButton,
     );
     expect(_selection(c), isNot(contains('d')), reason: '折叠道里的卡看不见，框不中');
   });
 
-  testWidgets('泳道底色上起拖也是框选；标题栏上起拖仍是拖泳道', (tester) async {
+  testWidgets('IN-1 IN-4 IN-6 泳道底色左拖平移、右拖框选，标题栏仍能拖动', (tester) async {
     _Lanes.reorderCalls.clear();
     await _pump(tester, nodes: const <CanvasNode>[_a, _b, _c, _d], lanes: _twoLanes);
 
     // L1 的底色（世界 y 0..400），不压卡片、不压标题栏。
+    const Offset point = Offset(1000, 250);
+    final Offset from = _screen(tester, point);
+    const Offset delta = Offset(-60, 40);
+    await _mouseDrag(tester, from, from + delta);
+    expect(_screen(tester, point), from + delta);
+
     await _mouseDrag(
       tester,
-      _screen(tester, const Offset(1000, 250)),
+      _screen(tester, point),
       _screen(tester, const Offset(1060, 320)),
+      buttons: kSecondaryMouseButton,
       beforeRelease: () async => expect(_frame, findsOneWidget, reason: '底色算空白：起框'),
     );
     expect(_frame, findsNothing);
@@ -580,7 +670,7 @@ void main() {
     expect(_Lanes.reorderCalls, isNotEmpty, reason: '标题栏拖动落下走泳道重排');
   });
 
-  testWidgets('平移工具 / 按住空格时左键拖空白：仍是平移', (tester) async {
+  testWidgets('IN-8 平移工具 / 按住空格时左键拖空白：仍是平移', (tester) async {
     final ProviderContainer c = await _pump(tester);
 
     c.read(canvasToolModeProvider('c1').notifier).pan();
@@ -610,31 +700,34 @@ void main() {
     expect(_camera(tester), isNot(before), reason: '按住空格：拖的是画布');
   });
 
-  testWidgets('右键拖空白：平移，不开菜单；右键单击：抬起开空白处菜单', (tester) async {
-    await _pump(tester);
+  testWidgets('IN-4 IN-5 右拖刚超过点击容差就起框，回到原处也不开菜单', (tester) async {
+    final ProviderContainer c = await _pump(tester);
+    _select(c, <String>{'a'});
     final Matrix4 before = _camera(tester);
-
-    await _mouseDrag(
-      tester,
+    final TestGesture g = await tester.startGesture(
       _screen(tester, const Offset(900, 600)),
-      _screen(tester, const Offset(980, 650)),
+      kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
-      beforeRelease: () async => expect(_frame, findsNothing),
     );
-    expect(_camera(tester), isNot(before), reason: '右键拖 = 平移');
+    addTearDown(g.removePointer);
+    final double slop = computePanSlop(PointerDeviceKind.mouse, null);
+    await g.moveBy(Offset(slop, 0));
+    await tester.pump();
+    expect(_frame, findsNothing);
+    expect(_selection(c), <String>{'a'});
+    await g.moveBy(const Offset(0.5, 0));
+    await tester.pump();
+    expect(_frame, findsOneWidget);
+    expect(_selection(c), isEmpty);
+    await g.moveBy(Offset(-slop - 0.5, 0));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(_camera(tester), before);
     expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
     expect(_frame, findsNothing);
-
-    await tester.tapAt(
-      _screen(tester, const Offset(900, 600)),
-      buttons: kSecondaryMouseButton,
-      kind: PointerDeviceKind.mouse,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(CanvasMenuKeys.blankMenu), findsOneWidget);
   });
 
-  testWidgets('中键拖空白：相机平移、选中不变、不开菜单', (tester) async {
+  testWidgets('IN-6 中键拖空白：相机平移、选中不变、不开菜单', (tester) async {
     final ProviderContainer c = await _pump(tester);
     _select(c, <String>{'a'});
     await tester.pump();
@@ -672,14 +765,18 @@ void main() {
     expect(_frame, findsNothing);
   });
 
-  testWidgets('贴边自动平移：指针停在视口右缘内 4px，相机往右看、视口外的卡 e 被框进来', (tester) async {
+  testWidgets('IN-9 Shift + 左拖贴边自动平移，框进视口外的卡 e', (tester) async {
     final ProviderContainer c = await _pump(tester, nodes: const <CanvasNode>[_a, _b, _c, _e]);
     final double txBefore = _camera(tester).getTranslation().x;
 
     final Offset from = _screen(tester, const Offset(700, 350));
-    final TestGesture g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
-    addTearDown(g.removePointer);
-    await g.moveTo(_screen(tester, const Offset(1000, 200)));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    final TestGesture g = await _mouseHold(
+      tester,
+      from,
+      _screen(tester, const Offset(1000, 200)),
+      buttons: kPrimaryMouseButton,
+    );
     // 视口 1200 宽：停在 x = 1196（离右缘 4）。
     final Offset edge = Offset(1196, _screen(tester, const Offset(0, 200)).dy);
     await g.moveTo(edge);
@@ -694,10 +791,11 @@ void main() {
     expect(_selection(c), contains('e'), reason: '框的当前角跟着指针换算进了新露出来的区域');
 
     await g.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pumpAndSettle();
   });
 
-  testWidgets('双击空白仍开新建菜单', (tester) async {
+  testWidgets('IN-6 双击空白仍开新建菜单', (tester) async {
     await _pump(tester);
     final Offset p = _screen(tester, const Offset(900, 600));
     final TestGesture mouse = await tester.startGesture(p, kind: PointerDeviceKind.mouse);
