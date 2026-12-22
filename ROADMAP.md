@@ -14,6 +14,8 @@
 
 | Tag | 主题 / Theme | 日期 |
 |-----|--------------|------|
+| alpha.12 | 剧本到成片一条线 — 剧本导入（规则拆分 / AI 导演拆分镜，Claude）· 序列视图 · 按镜头顺序导出 mp4 · 画布操作改版（左键平移、右键框选、撤销重做、右键菜单、左栏大纲 / 素材 / 角色）· 连线即输入 · 当前 take · 批量出图与角色 · 重启后续查远端任务 · 视觉重做 | 2026-12 |
+| alpha.11 | 安装包自带嵌入式 PostgreSQL（PKG-2A，首个零配置可装候选）+ 可靠性加固（全局错误钩子、启动计时、崩溃遗留收敛、JobQueue 拆分）+ 自定义 Provider 设置页 | 2026-07 |
 | alpha.10 | M1/M2 收官 + M3 全方向首切片（分镜 / 自定义 Provider / 画廊 / 视频导出服务+UI）+ 内嵌 PG 打包 + 上线总体规划（release.yml 首次自动出双平台产物） | 2026-07 |
 | alpha.9 | UI Sprint 1+2 — CineFlow tokens + 9 primitives + 开源准备（README / LICENSE / MIT） | 2026-04 |
 | alpha.8 | T5 video node UI loop — 5 款视频 Provider UI 接入 + Lightbox | 2026-04 |
@@ -32,8 +34,8 @@
 > 完整任务库(到 1.0 的 100+ 张卡、波次、决策区)见 [`docs/MASTERPLAN.md`](docs/MASTERPLAN.md);
 > 开发规程见 [`docs/EXECUTION-PLAYBOOK.md`](docs/EXECUTION-PLAYBOOK.md)。以下为当前焦点摘要。
 
-- **M4 能力完整** — 分镜流水线(脚本解析/序列预览) · 导出转码归一 · 画廊复用(存角色/发送画布) · 自定义 Provider 设置页 UI · 角色一致性进阶(见 MASTERPLAN §2)
-- **M5 能上生产** — 数据安全(备份/导出导入仍为零;崩溃钩子 #160、PG SCRAM #172、应用内检查更新 #173 已落地) · 签名公证打包 · onboarding
+- **M4 能力完整** — 导出转码归一 · 画廊复用(发送画布) · 角色一致性进阶(见 MASTERPLAN §2)。分镜流水线(剧本导入 / 序列视图)、画廊存角色、自定义 Provider 设置页已发布
+- **M5 能上生产** — 签名公证打包。数据安全(备份 / 还原、项目包导入导出、崩溃钩子 #160、PG SCRAM #172、应用内检查更新 #173)与首启引导已落地
 - **发布工程** — release.yml 已首跑出双平台产物;PG 分发源已落(官方上游直拉,产物含嵌入式 PG);待补:签名凭据(U1/U2)
 
 ## 🙋 Help Wanted
