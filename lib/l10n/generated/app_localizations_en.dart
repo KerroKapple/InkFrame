@@ -1594,6 +1594,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exportVideoOlderTake => 'Earlier take';
 
   @override
+  String get exportVideoAlternateTake => 'Alternate for this shot';
+
+  @override
   String get exportVideoMoveUp => 'Move up';
 
   @override

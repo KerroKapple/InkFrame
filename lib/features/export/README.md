@@ -33,7 +33,9 @@ widgets/    纯 UI（读 provider、走 token/l10n）
   = 每个 source 节点名下当前那一个 take（固定的 `pinned_result_id` ?? 最新的，
   最新的判据 `created_at`；复用 `canvas/util/node_artifacts.dart` 的
   `currentResultFor`，固定表由 `pinnedBySource` 传入）。`sourceNodeId` 为空的孤儿产物各自成镜、
-  全部入选。**只改默认勾选，不改候选集**——旧 take 照样列出、可手动勾回。
+  全部入选。同一镜从关键帧拉出几个首帧视频配置时只有序列播的那个（首选）参与，
+  本镜备选（`alternateSourceIds`，`export_order.dart` 的 `resolveVideoExportOrder` 算）整组不勾。
+  **只改默认勾选，不改候选集**——旧 take 与备选照样列出、可手动勾回。
   为什么不用 promoted 选 take：那是 slot 级标记（只在一个容器内单选、只写
   `image_url`），而批量被收口成「仅图片」，video take 在数据上不可能有 slot。
   完整论证在文件头。
@@ -41,7 +43,8 @@ widgets/    纯 UI（读 provider、走 token/l10n）
 ## widgets
 - `export_video_dialog.dart` — 导出对话框：video result 节点列表
   （默认序=narrative 链序，无链退回 `position.x` 升序=分镜从左到右；
-  默认勾选=每镜当前一个 take，其余 take 列出但不勾并带「旧 take」标记）
+  默认勾选=每镜当前一个 take，同一镜多个首帧视频只勾序列播的那条；其余 take 列出但不勾，
+  带「旧 take」/「本镜备选」标记）
   + 复选/上移下移手动排序 +
   输出文件名（留空=服务端时间戳默认名；同名已存在给覆盖警示行，不阻断）+
   busy 态（EX-3：分母=Σ所选 `duration_ms` 时 determinate 进度条，任一缺失
@@ -82,14 +85,21 @@ EX-1′ 只定了序，默认全选于是会把同一镜的多个 take 一起导
 否则最新的，判据 `created_at`）；其余 take 仍在列表里、带「旧 take」标记、
 一键就能勾回来——**改的是默认勾选，不是候选集**，所以「我就是想导出上一版」不是死路。
 
+同一镜从关键帧拉出了几个首帧视频（几个视频配置各连一条 first_frame 边到同一张关键帧）时，
+序列视图只播其中一个（`storyboard/util/shot_sources.dart` 的 `firstFrameConfigIds` 首项），
+导出默认也只勾它的当前 take；其余配置是「本镜备选」，名下 take 全部列出、默认不勾，当前那条标
+「本镜备选」。备选若又是后面某镜的首选，算后镜的，照常勾（与排序里「留在后镜的镜位」同一判据）。
+
 默认勾选算在**对话框内**（而不是像排序那样算在调用方）：它只需要 video result
 子集。三个入口（导出标签 / 序列标签「导出 mp4」/ ⌘K）在调用方
 `open_export_dialog.dart` 的 `openExportVideoDialogForCanvas` 就已汇合，默认勾选
 放在对话框里，三条入口自动一致。
-例外是固定表：video result 子集里没有配置节点，`pinnedBySource` 得由调用方从全量
-节点算——`openExportVideoDialogForCanvas` 用 `pinnedResultIdsBySource(allNodes)` 算好
-传入（集成用例 `test/features/export/open_export_dialog_test.dart` 两条入口各钉一次）；
-不传 = 没有固定、默认勾最新。
+例外是三样只有全量节点才算得出的输入，由调用方 `openExportVideoDialogForCanvas` 算好传入：
+固定表 `pinnedBySource`（`pinnedResultIdsBySource(allNodes)`；video result 子集里没有配置节点）、
+本镜备选 `alternateSourceIds`（要边）、画布原序的候选 `candidatesInCanvasOrder`（缺 created_at 时
+「最新」按候选列表逆序判，展示序已重排过）。后两样都来自 `resolveVideoExportOrder`，与排序同一次计算。
+集成用例 `test/features/export/open_export_dialog_test.dart` 钉入口；不传 = 没有固定、没有备选、
+按展示序判新旧。
 
 **为什么是「当前（固定的 ?? 最新的）」而不是「promoted」**：promoted 住在 `batch_results` 行上、键是
 容器 result 节点，`promote()` 只清同一容器内的旧标记、只写 `image_url`；而批量在

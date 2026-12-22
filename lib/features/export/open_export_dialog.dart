@@ -21,17 +21,19 @@ import 'widgets/export_video_dialog.dart';
 void openExportVideoDialogForCanvas(BuildContext context, WidgetRef ref, String canvasId) {
   final List<CanvasNode> allNodes =
       ref.read(canvasNodesControllerProvider(canvasId)).valueOrNull ?? const <CanvasNode>[];
-  final videoNodes = orderVideoNodesForExport(
+  final order = resolveVideoExportOrder(
     allNodes: allNodes,
     edges: ref.read(canvasEdgesControllerProvider(canvasId)).valueOrNull ?? const <CanvasEdge>[],
   );
-  if (videoNodes.isEmpty) return; // 按压瞬间节点已变化：静默不弹
+  if (order.videoNodes.isEmpty) return; // 按压瞬间节点已变化：静默不弹
   final projectId = ref.read(shellControllerProvider).project?.id;
   if (projectId == null) return; // 外壳尚无项目上下文：静默不弹
   showExportVideoDialog(
     context,
     projectId: projectId,
-    videoNodes: videoNodes,
+    videoNodes: order.videoNodes,
+    candidatesInCanvasOrder: order.candidatesInCanvasOrder,
+    alternateSourceIds: order.alternateSourceIds,
     pinnedBySource: pinnedResultIdsBySource(allNodes),
   );
 }

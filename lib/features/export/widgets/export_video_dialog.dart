@@ -30,9 +30,15 @@ import '../util/export_take_selection.dart';
 const double _kThumbWidth = 64;
 const double _kThumbHeight = 36;
 
-/// 打开导出对话框。[videoNodes] 须已由 `orderVideoNodesForExport` 过滤并排好序
-/// （EX-1′ 起排序移出对话框——链序需要全量节点与边，对话框只拿得到 video
-/// result 子集）。
+/// 打开导出对话框。[videoNodes] 是展示序，须已由 `resolveVideoExportOrder` 过滤并排好
+/// （EX-1′ 起排序移出对话框——链序需要全量节点与边，对话框只拿得到 video result 子集）。
+///
+/// [candidatesInCanvasOrder]：同一批产物的**画布原序**，判「每镜当前 take」用它而不用展示序——
+/// 缺 created_at 的产物按候选列表逆序判新旧，展示序已按新→旧重排过，拿它判会把最旧的当成最新。
+/// 不传 = 用 [videoNodes]。
+///
+/// [alternateSourceIds]：本镜备选的配置 id（同一镜从关键帧拉出几个首帧视频时，序列不播的那几个，
+/// 见 `resolveVideoExportOrder`）。它们名下的 take 照样列出，整组默认不勾，当前那条标「本镜备选」。
 ///
 /// [pinnedBySource]：配置节点 id → 它固定的产物 id（`pinnedResultIdsBySource`）。
 /// [videoNodes] 里没有配置节点，固定 id 只能由调用方从全量节点里算好传进来；
@@ -41,15 +47,24 @@ Future<void> showExportVideoDialog(
   BuildContext context, {
   required String projectId,
   required List<CanvasNode> videoNodes,
+  List<CanvasNode>? candidatesInCanvasOrder,
   Map<String, String> pinnedBySource = const <String, String>{},
+  Set<String> alternateSourceIds = const <String>{},
 }) {
+  final initialSelection = currentTakeNodeIds(
+    candidatesInCanvasOrder ?? videoNodes,
+    pinnedBySource: pinnedBySource,
+    alternateSourceIds: alternateSourceIds,
+  );
   return showDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => _ExportVideoDialog(
       projectId: projectId,
       videoNodes: videoNodes,
+      initialSelection: initialSelection,
       pinnedBySource: pinnedBySource,
+      alternateSourceIds: alternateSourceIds,
     ),
   );
 }
@@ -58,12 +73,22 @@ class _ExportVideoDialog extends ConsumerStatefulWidget {
   const _ExportVideoDialog({
     required this.projectId,
     required this.videoNodes,
+    required this.initialSelection,
     required this.pinnedBySource,
+    required this.alternateSourceIds,
   });
 
   final String projectId;
   final List<CanvasNode> videoNodes;
+
+  /// 默认勾选集（BOARD 194）：每镜当前 take（固定的 ?? 最新的），本镜备选整组不在内。两处用：
+  /// 默认勾选 = 它；不在其中的行就是这一镜不导出的那几条，给「旧 take」/「本镜备选」标记。
+  ///
+  /// 与 [_ExportVideoDialogState._selected] 分开存是刻意的：勾选态会被用户改，而「这行是不是旧 take」
+  /// 是关于数据的事实，不随勾选变。
+  final Set<String> initialSelection;
   final Map<String, String> pinnedBySource;
+  final Set<String> alternateSourceIds;
 
   @override
   ConsumerState<_ExportVideoDialog> createState() => _ExportVideoDialogState();
@@ -72,16 +97,9 @@ class _ExportVideoDialog extends ConsumerStatefulWidget {
 class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
   late final List<CanvasNode> _rows;
 
-  /// 每镜当前 take（固定的 ?? 最新的）的 id（BOARD 194）。两处用：默认勾选集 = 它；
-  /// 不在其中的行就是这一镜不用的那几条，给「旧 take」标记。
-  ///
-  /// 与 [_selected] 分开存是刻意的：勾选态会被用户改，而「这行是不是旧 take」
-  /// 是关于数据的事实，不随勾选变。
-  late final Set<String> _currentTakes;
-
   /// 每行在同镜里的 take 状态（canvas/util/take_status.dart，与画布卡片 / 历史页同一判据），定行尾标记：
-  /// 固定的当前 take「固定」、比固定的当前新「未采用」、其余非当前「旧 take」。行里没有配置节点，
-  /// 固定 id 只能按 [_ExportVideoDialog.pinnedBySource] 显式传。同样是数据事实，不随勾选变。
+  /// 本镜备选的当前 take「本镜备选」、固定的当前 take「固定」、比固定的当前新「未采用」、其余非当前「旧 take」。
+  /// 行里没有配置节点，固定 id 只能按 [_ExportVideoDialog.pinnedBySource] 显式传。同样是数据事实，不随勾选变。
   late final Map<String, ResultTakeStatus?> _takeStatus;
   late final Set<String> _selected;
   final TextEditingController _nameCtrl = TextEditingController();
@@ -89,11 +107,11 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
   @override
   void initState() {
     super.initState();
-    // 顺序由调用方 orderVideoNodesForExport 定（narrative 链序，无链退回
+    // 顺序由调用方 resolveVideoExportOrder 定（narrative 链序，无链退回
     // position.x）——这里只照单全收，用户仍可手动上下移。
     _rows = <CanvasNode>[...widget.videoNodes];
-    // **只改默认勾选，不改候选集**：旧 take 照样列出、照样能手动勾回去。
-    _currentTakes = currentTakeNodeIds(_rows, pinnedBySource: widget.pinnedBySource);
+    // **只改默认勾选，不改候选集**：旧 take 与本镜备选照样列出、照样能手动勾回去。
+    _selected = <String>{...widget.initialSelection};
     _takeStatus = <String, ResultTakeStatus?>{
       for (final CanvasNode n in _rows)
         n.id: resultTakeStatusOf(
@@ -102,7 +120,6 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
           pinnedResultId: n.sourceNodeId == null ? null : widget.pinnedBySource[n.sourceNodeId],
         ),
     };
-    _selected = <String>{..._currentTakes};
   }
 
   @override
@@ -289,9 +306,9 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  // 默认没勾的那几行得说清为什么：同一镜当前用的是另一个 take（更新的 →「旧 take」，
-                  // 或被固定的那个、而它比固定的新 →「未采用」）（勾回来仍然可以）；固定的那行标「固定」。
-                  // 标记跟的是数据事实，不跟勾选态。
+                  // 默认没勾的那几行得说清为什么：这一镜序列播的是另一个首帧视频（→「本镜备选」）、同一镜当前用的
+                  // 是另一个 take（更新的 →「旧 take」，或被固定的那个、而它比固定的新 →「未采用」）（勾回来仍然可以）；
+                  // 固定的那行标「固定」。标记跟的是数据事实，不跟勾选态。
                   if (_badgeOf(context, node) case final String badge) ...<Widget>[
                     const SizedBox(width: InkSpacing.xs),
                     _takeBadge(context, badge),
@@ -335,18 +352,23 @@ class _ExportVideoDialogState extends ConsumerState<_ExportVideoDialog> {
     );
   }
 
-  /// 行尾标记的文案（三态）：固定的当前 take →「固定」；比固定的当前新 →「未采用」；其余不在当前集的
-  /// （同镜当前用的是更新的那条）→「旧 take」（BOARD 194）；当前且没固定 → 不标。
+  /// 行尾标记的文案（四态）：本镜备选配置的当前 take →「本镜备选」（哪怕它是固定的：这一镜交付的是首选
+  /// 那条，这行没勾是因为它是备选，不是因为旧）；固定的当前 take →「固定」；比固定的当前新 →「未采用」；
+  /// 其余不在默认勾选集的（同镜当前用的是更新的那条）→「旧 take」（BOARD 194）；当前且没固定 → 不标。
   String? _badgeOf(BuildContext context, CanvasNode node) {
     final l = context.l10n;
     final ResultTakeStatus? s = _takeStatus[node.id];
-    if (s != null && s.pinned) return l.takePinnedBadge;
-    if (s != null && s.notAdopted) return l.takeNotAdopted;
-    if (!_currentTakes.contains(node.id)) return l.exportVideoOlderTake;
+    if (s == null) return null;
+    if (s.current && widget.alternateSourceIds.contains(node.sourceNodeId)) {
+      return l.exportVideoAlternateTake;
+    }
+    if (s.pinned) return l.takePinnedBadge;
+    if (s.notAdopted) return l.takeNotAdopted;
+    if (!widget.initialSelection.contains(node.id)) return l.exportVideoOlderTake;
     return null;
   }
 
-  /// 行尾的弱化徽标（「固定 / 未采用 / 旧 take」）。
+  /// 行尾的弱化徽标（「本镜备选 / 固定 / 未采用 / 旧 take」）。
   /// 形制与画廊瓦片的角标同源（micro + InkRadius.xs），但用 surface2/fg3 而非
   /// accent——它是「这行为什么勾 / 没勾」的说明，不是高亮。
   Widget _takeBadge(BuildContext context, String text) {

@@ -11,6 +11,7 @@ import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/models/canvas_node_take.dart';
 import 'package:inkframe/features/export/util/export_order.dart';
 import 'package:inkframe/features/export/util/export_take_selection.dart';
+import 'package:inkframe/features/storyboard/util/shot_sources.dart';
 
 CanvasNode _shot(String id, {double x = 0}) => CanvasNode(
       id: id,
@@ -23,7 +24,7 @@ CanvasNode _shot(String id, {double x = 0}) => CanvasNode(
 
 CanvasNode _video(
   String id, {
-  required String source,
+  required String? source,
   double x = 0,
   DateTime? createdAt,
 }) =>
@@ -72,7 +73,7 @@ CanvasEdge _frame(String source, String target) => CanvasEdge(
 
 void main() {
   group('orderVideoNodesForExport', () {
-    test('借图的镜位先排选中视频全组，再排备选；移动卡片不改序和默认勾选', () {
+    test('IN-1 IN-2 借图的镜位先排选中视频全组，再排备选；移动卡片不改序和默认勾选', () {
       final nodes = [
         _shot('s1'),
         _shot('s2'),
@@ -113,19 +114,25 @@ void main() {
           for (final (i, node) in nodes.indexed)
             node.copyWith(position: Offset(direction * i, 0)),
         ];
-        final ordered = orderVideoNodesForExport(allNodes: moved, edges: edges);
+        final order = resolveVideoExportOrder(allNodes: moved, edges: edges);
+        final ordered = order.videoNodes;
+        expect(order.alternateSourceIds, {'alt', 'other'});
         expect(_ids(ordered), [
           'latest', 'pin', 'alt2', 'alt1', 'other1', 'end1', 'loose1', 'orphan',
         ]);
         expect(_ids(ordered), unorderedEquals(_ids(exportableVideoNodes(nodes))));
         expect(
-          currentTakeNodeIds(ordered, pinnedBySource: pinnedResultIdsBySource(moved)),
-          {'pin', 'alt2', 'other1', 'end1', 'loose1', 'orphan'},
+          currentTakeNodeIds(
+            order.candidatesInCanvasOrder,
+            pinnedBySource: pinnedResultIdsBySource(moved),
+            alternateSourceIds: order.alternateSourceIds,
+          ),
+          {'pin', 'end1', 'loose1', 'orphan'},
         );
       }
     });
 
-    test('前镜的备选若被后镜选中，跟随后镜且只导出一次', () {
+    test('IN-3 前镜的备选若被后镜选中，跟随后镜且只导出一次', () {
       final nodes = [
         _shot('c').copyWith(type: CanvasNodeType.image),
         _image('c1', 'c', 2024),
@@ -146,8 +153,57 @@ void main() {
         _frame('d', 'shared'),
         _frame('d', 'v'),
       ];
-      expect(_ids(orderVideoNodesForExport(allNodes: nodes, edges: edges)),
-          ['first', 'between', 'last']);
+      final order = resolveVideoExportOrder(allNodes: nodes, edges: edges);
+      expect(_ids(order.videoNodes), ['first', 'between', 'last']);
+      expect(order.alternateSourceIds, isEmpty);
+      expect(
+        currentTakeNodeIds(
+          order.candidatesInCanvasOrder,
+          alternateSourceIds: order.alternateSourceIds,
+        ),
+        {'first', 'between', 'last'},
+      );
+    });
+
+    test('IN-4 IN-5 默认勾选与链上播放产物、链外当前 take 和孤儿的并集一致', () {
+      final nodes = [
+        _shot('key').copyWith(type: CanvasNodeType.image),
+        _image('oldStill', 'key', 2024),
+        _image('still', 'key', 2025),
+        _shot('alt').copyWith(type: CanvasNodeType.video),
+        _video('alt1', source: 'alt'),
+        _shot('main').copyWith(type: CanvasNodeType.video),
+        _video('main1', source: 'main'),
+        _video('main2', source: 'main'),
+        _shot('chain').copyWith(type: CanvasNodeType.video),
+        _video('old', source: 'chain', createdAt: DateTime.utc(2024)),
+        _video('new', source: 'chain', createdAt: DateTime.utc(2025)),
+        _shot('loose').copyWith(type: CanvasNodeType.video),
+        _video('loose1', source: 'loose', createdAt: DateTime.utc(2024)),
+        _video('loose2', source: 'loose', createdAt: DateTime.utc(2025)),
+        _video('orphan', source: null),
+      ];
+      final edges = [
+        _narr('n', 'key', 'chain'),
+        _frame('oldStill', 'alt'),
+        _frame('still', 'main'),
+      ];
+      final shots = resolveShotSources(nodes: nodes, edges: edges).shots;
+      expect(shots['key']!.firstFrameConfigIds, ['main', 'alt']);
+      expect(shots['key']!.artifact!.id, 'main2');
+      final order = resolveVideoExportOrder(allNodes: nodes, edges: edges);
+      expect(
+        currentTakeNodeIds(
+          order.candidatesInCanvasOrder,
+          alternateSourceIds: order.alternateSourceIds,
+        ),
+        {
+          shots['key']!.artifact!.id,
+          shots['chain']!.artifact!.id,
+          'loose2',
+          'orphan',
+        },
+      );
     });
 
     test('无 narrative 边 → 退回 position.x 升序（与旧行为一致）', () {

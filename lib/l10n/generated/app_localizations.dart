@@ -2882,6 +2882,12 @@ abstract class AppLocalizations {
   /// **'Earlier take'**
   String get exportVideoOlderTake;
 
+  /// No description provided for @exportVideoAlternateTake.
+  ///
+  /// In en, this message translates to:
+  /// **'Alternate for this shot'**
+  String get exportVideoAlternateTake;
+
   /// No description provided for @exportVideoMoveUp.
   ///
   /// In en, this message translates to:
