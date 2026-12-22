@@ -9,7 +9,7 @@
 //   - 平移工具开着：端口不可拖（拖的是画布）。
 //   - 没选中的卡（端口只在悬停时亮）：按在端口上慢慢往外拖，指针先越出卡片盒——还是拖线，卡片不被拖走（B2）。
 //   - 双击空白 / Tab / 空白处右键「新建…」：开的是同一个新建菜单（不带上下文）。
-//   - 空白处右键在抬起时开、锚点是按下点；按住右键拖动（拖画布）不开（B4）。
+//   - 空白处右键在抬起时开，锚点是按下点；右拖框选不开菜单。
 //   - 双击的第一下得是一次单击：拖画布那一下、双指捏合都不算（B3）。
 //   - 建节点只有一条路（B9）：I / G / T 与 Tab 菜单里不带上下文的项落在「视口中心 + 散布」、判泳道写 laneId、
 //     新节点只单选不挪相机；双击 / 右键「新建…」/ 拖线松手仍落在指定点、不加散布。
@@ -1050,8 +1050,7 @@ void main() {
       _expectPlainCreateMenuAt(tester, p);
     });
 
-    // B4：原来右键一按下就开菜单——按住右键拖会把画布拖走，菜单还钉在原处。
-    testWidgets('右键按下后没报 move、抬起时已在容差外（move 被合并）：不开右键菜单', (tester) async {
+    testWidgets('IN-4 右键按下后没报 move、抬起时已在容差外：不开右键菜单', (tester) async {
       await _pump(tester);
       await tester.sendEventToBinding(const PointerDownEvent(
         pointer: 95,
@@ -1071,7 +1070,7 @@ void main() {
       expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
     });
 
-    testWidgets('右键单击手抖 1.5px（没到平移阈值）：照常开右键菜单', (tester) async {
+    testWidgets('IN-5 右键单击手抖 1.5px：照常开右键菜单', (tester) async {
       await _pump(tester);
       final TestGesture click = await tester.startGesture(
         const Offset(700, 500),
@@ -1105,7 +1104,7 @@ void main() {
       expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
     });
 
-    testWidgets('空白处按住右键拖动：不开右键菜单（拖的是画布）', (tester) async {
+    testWidgets('IN-4 空白处右拖框选：不开右键菜单', (tester) async {
       await _pump(tester);
       final TestGesture drag = await tester.startGesture(
         const Offset(700, 500),
@@ -1122,7 +1121,7 @@ void main() {
       expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing, reason: '挪出了点击容差：抬起也不开');
     });
 
-    testWidgets('空白处按住右键拖出去又拖回原处再松手：也不开（按着时挪出过点击容差就是在拖）', (tester) async {
+    testWidgets('IN-4 空白处右拖后回到原处再松手：也不开菜单', (tester) async {
       await _pump(tester);
       final TestGesture drag = await tester.startGesture(
         const Offset(700, 500),
@@ -1140,9 +1139,10 @@ void main() {
       expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing);
     });
 
-    testWidgets('空白处右键单击：抬起时开，锚点是按下的那个舞台点（容差内的手抖相机跟着挪，锚点随之落在光标下）',
-        (tester) async {
+    testWidgets('IN-5 右键移动恰好到点击容差：松手在按下点开菜单，保留选中', (tester) async {
       final ProviderContainer c = await _pump(tester);
+      c.read(canvasSelectionControllerProvider('c1').notifier).select('img');
+      await tester.pump();
       const Offset p = Offset(700, 500);
       final Offset cameraBefore = _cameraOf(c);
       final TestGesture click = await tester.startGesture(
@@ -1153,14 +1153,12 @@ void main() {
       await tester.pump();
       expect(find.byKey(CanvasMenuKeys.blankMenu), findsNothing, reason: '按下时还不开');
 
-      await click.moveBy(const Offset(0.8, 0));
+      await click.moveBy(Offset(computePanSlop(PointerDeviceKind.mouse, null), 0));
       await click.up();
       await tester.pumpAndSettle();
-      // 右键按住时 InteractiveViewer 的平移识别器独自在竞技场里，按下即胜出、没有拖动阈值：0.8px 的手抖让相机
-      // 跟着挪了 0.8px。菜单锚在按下的那个舞台点上——它随相机走，正落在松手时光标所在的位置。
-      final Offset cameraMoved = _cameraOf(c) - cameraBefore;
-      expect(cameraMoved.distance, lessThanOrEqualTo(1), reason: '前提：手抖在点击容差之内');
-      _expectMenuAt(tester, CanvasMenuKeys.blankMenu, p + cameraMoved);
+      expect(_cameraOf(c), cameraBefore);
+      expect(c.read(canvasSelectionControllerProvider('c1')), <String>{'img'});
+      _expectMenuAt(tester, CanvasMenuKeys.blankMenu, p);
     });
 
     testWidgets('空白处右键菜单「全选」：选中画布上全部节点', (tester) async {

@@ -4,11 +4,11 @@
 //   - _CanvasBody：状态装配 + 节点 tap 语义 + 连线事件 → snackbar 副作用（ref.listen）
 //   - _CanvasStage：舞台骨架——watch 选中边 / 边 / 泳道 / 方向 / 折叠 / 相机，整层算一次切片、可见集、产出线、
 //     端口占用，组装下面各层；卡片的 Positioned 与测试锚点 Key（node-card-<id> / lane-group-<id>）在这里
-//   - 舞台各层在 stage/ 下各占一个文件（只搬家，行为不变）：
+//   - 舞台各层在 stage/ 下各占一个文件：
 //       stage_pointer_layer.dart：平移闸 StagePanGate（平移工具 H / 按住空格，canvas_tool_mode.dart——舞台内容与
 //         泳道标题栏层不收指针、拖哪儿都是拖画布）+ 手形光标 StagePanCursor + 舞台坐标锚 StageSpace +
 //         空白处双击 / 右键 BlankPointerDetector + 右键单击 SecondaryClickDetector（空白处与卡片上都是抬起时开、
-//         按下到抬起没挪出点击容差才开，锚点用按下点：按住右键拖动是拖画布，不开菜单）
+//         按下到抬起没挪出点击容差才开，锚点用按下点）
 //       node_card_slot.dart：NodeCardSlot（各卡自己 watch 选中 / 链接 / 拖线态；拖卡松手换道 + 撤销卡；
 //         出端口拖线；卡片上的右键单击）
 //       stage_edge_layer.dart：连线绘制 StageEdgeLayer、选中边删除钮 StageEdgeDeleteOverlay、
@@ -16,8 +16,8 @@
 //       stage_lane_layer.dart：泳道皮层平移 StageLaneShift、底色带 StageLaneBackgroundLayer、
 //         标题栏 + 分界线 StageLaneLayer
 //       stage_overlays.dart：挂起定位落地 PendingFocusApplier、计数 chip、连线提示条、加载失败整屏
-//   - 框选（Selection 稿）：鼠标左键拖空白（含泳道底色）= 框选，StageMarqueeDetector 包在连线层外面、
-//     按下当场压住 InteractiveViewer 的左键平移；框与「已选 N」、修饰键实时监听、贴边自动平移、Esc 档都在
+//   - 空白处（含泳道底色）左拖平移，Shift / Ctrl（macOS 用 ⌘）加左拖或右拖框选。
+//     StageMarqueeDetector 在按下时接手。框与「已选 N」、修饰键实时监听、贴边自动平移、Esc 档都在
 //     视口层 MarqueeLayer（marquee_layer.dart），命中在 CanvasMarqueeController 一处算。本层不 watch 框选状态。
 //     鼠标左键点空白（挪动不到 4px）在松手时生效；触摸 / 触控笔的点仍走连线层的 onTapDown，判据同一个 onBlankPoint
 //   - 可播放性 IO 判定在 playableVideoPathProvider；连线编排在 LinkActionController
@@ -68,6 +68,7 @@ import 'create_node_menu.dart';
 import 'lane_title_bar.dart';
 import 'lane_toolbar.dart';
 import 'marquee_layer.dart';
+import '../util/canvas_pan.dart';
 import 'stage/node_card_slot.dart';
 import 'stage/stage_edge_layer.dart';
 import 'stage/stage_lane_layer.dart';
@@ -351,6 +352,16 @@ class _CanvasStage extends ConsumerWidget {
 
     void onEdgeLayerTap(TapDownDetails d) => onBlankPoint(d.localPosition);
 
+    void onBlankPan(Offset delta) {
+      transformController.value = panCameraBy(
+        current: transformController.value,
+        delta: delta,
+        stage: kStageSize,
+        viewport: ref.read(canvasViewportSizeProvider(canvasId)),
+        boundaryMargin: kCanvasBoundaryMargin,
+      );
+    }
+
     // 框选：命中、写回选中都在控制器里；本层只把指针转给它（不 watch 框选状态，拖框不重建舞台）。
     CanvasMarqueeController marquee() =>
         ref.read(canvasMarqueeProvider(canvasId).notifier);
@@ -523,10 +534,11 @@ class _CanvasStage extends ConsumerWidget {
                     child: BlankPointerDetector(
                       onDoubleDown: onBlankDoubleDown,
                       onSecondaryClick: onBlankSecondaryClick,
-                      // 鼠标左键拖空白 = 框选（连线模式下不接，拖的仍是画布）；没过 4px 就松手 = 一次点。
+                      // 左拖平移，修饰键加左拖或右拖框选。连线模式下交给视口。
                       child: StageMarqueeDetector(
                       enabled: () =>
                           ref.read(linkModeControllerProvider(canvasId)) == null,
+                      onPan: onBlankPan,
                       onStart: (Offset stagePoint) =>
                           marquee().begin(stagePoint, mode: currentMarqueeMode()),
                       onUpdate: (Offset stagePoint, Offset globalPoint) =>

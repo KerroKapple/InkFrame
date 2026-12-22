@@ -1,13 +1,11 @@
-// 舞台的指针层（从 canvas_view.dart 原样搬出）：
+// 舞台的指针层：
 //   - StagePanGate：平移生效（H / 按住空格，canvas_tool_mode.dart）时舞台内容与泳道标题栏层整层不收指针，
 //     拖哪儿都是拖画布；StagePanCursor 换手形光标
 //   - StageSpace / RenderStageSpace：舞台坐标系的锚，卡片插槽（node_card_slot.dart）往上找它换算拖线坐标
 //   - BlankPointerDetector：空白处的双击 / 右键；SecondaryClickDetector：右键单击（空白处与卡片上共用）——
-//     抬起时开、按下到抬起没挪出点击容差才开，锚点用按下点：按住右键拖动是拖画布，不开菜单
-//   - MarqueeGestureRecognizer / StageMarqueeDetector：鼠标左键在空白处（含泳道底色）拖 = 框选，按下当场胜出、
-//     压住 InteractiveViewer 的左键平移；挪动不到 kMarqueeClickSlop（4px）松手 = 点空白。右键拖 / 中键拖 / 触摸 /
-//     触控板照旧平移。点击容差两套口径：框选 4px，BlankPointerDetector / SecondaryClickDetector 用 computePanSlop
-//     （鼠标 2px）——鼠标手抖 3px 时框选侧算点、双击侧却当拖动，留给 tool-lock / cm-knife-cut 那一轮统一
+//     没挪出点击容差才在抬起时开菜单，锚点用按下点。
+//   - StageMarqueeDetector：空白处（含泳道底色）左拖平移，Shift / Ctrl（macOS 用 ⌘）加左拖或右拖框选。
+//     左键不到 4px 算点，右键与菜单共用点击容差。中键、触摸、触控笔和触控板仍交给 InteractiveViewer。
 
 import 'dart:async';
 
@@ -18,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/canvas_marquee.dart';
 import '../../providers/canvas_tool_mode.dart';
+import '../../util/selection_geometry.dart';
 import '../canvas_shortcuts.dart';
 
 /// 平移闸：平移生效（工具 = 平移，或按住空格）时 [child] 整层不收指针。
@@ -168,7 +167,7 @@ class _BlankPointerDetectorState extends State<BlankPointerDetector> {
     final PointerDownEvent? first = _first;
     if (first == null || _firstReleased || event.pointer != first.pointer) return;
     if (!mounted) return;
-    // 第一下按着挪出了点击容差：这是在拖画布，不是单击。
+    // 第一下挪出点击容差，不能算双击的开头。
     if (!_withinTapSlop(first, event.position)) _reset();
   }
 
@@ -203,16 +202,13 @@ class _BlankPointerDetectorState extends State<BlankPointerDetector> {
       );
 }
 
-/// 一次按下到 [position] 还算不算「点」：挪过的距离没超过平移阈值（computePanSlop：鼠标 2px、触摸 kPanSlop，带上
-/// 设备的手势设置）——主键在画布上真被拖起来的就是这个距离。不用单击识别器的 1px（computeHitSlop）：鼠标点一下
-/// 手抖 1.5px 是常事，画布没动、用户也没在拖，双击 / 右键菜单不该因此失灵。
+/// 双击、右键菜单与右拖框选共用的点击容差，恰好到阈值仍算点。
 bool _withinClickSlop(BuildContext context, PointerDownEvent down, Offset position) =>
     (position - down.position).distance <=
         computePanSlop(down.kind, MediaQuery.maybeGestureSettingsOf(context));
 
 /// 右键单击：次键按下 → 抬起，中间没挪出点击容差才算，**抬起时**报，交回的是按下那一下的事件（菜单锚在按下点）。
 ///
-/// 原来按下就开菜单：按住右键拖会把画布拖走（InteractiveViewer 的缩放 / 平移识别器不挑键），菜单还钉在原处（B4）。
 /// 容差见 [_withinClickSlop]——挪出去就是在拖，不是单击。
 /// 只听原始指针事件、不进手势竞技场：卡片的单击 / 拖动、连线层的单击都不受影响。
 class SecondaryClickDetector extends StatefulWidget {
@@ -273,21 +269,19 @@ class _SecondaryClickDetectorState extends State<SecondaryClickDetector> {
       );
 }
 
-/// 框选的识别器：只收鼠标左键（触摸 / 触控笔 / 触控板照旧走 InteractiveViewer 的平移缩放），
-/// [shouldClaim] 为真就在按下当场宣布胜出——InteractiveViewer 的平移与连线层的单击都让位，左键拖空白
-/// 不再拖画布。按下到松手挪动没到 [kMarqueeClickSlop] = 点（[onClick] 给按下点的局部坐标）；
-/// 到了就起框（[onStart] 给按下点，紧跟一次 [onUpdate]）。
-///
-/// 抬起时也按抬起点判阈值（主 Agent 决定 2 → A）：平台把 move 合并掉、抬起时已在阈值外 ⇒ 按一次完整框选
-/// 处理（onStart → onUpdate(抬起点) → onEnd），不算点。框选中指针被取消（窗口失焦、系统手势）⇒ [onCancel]。
-///
-/// 只听自己追踪的这一根指针；次键 / 中键、别的设备都不进来（右键拖、中键拖仍是平移，右键单击仍开菜单）。
+/// 空白处按下时决定平移或框选。左键单击报给 [onClick]，右键单击留给 [SecondaryClickDetector]。
 class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
-  MarqueeGestureRecognizer({required this.shouldClaim, super.debugOwner});
+  MarqueeGestureRecognizer({
+    required this.shouldClaim,
+    required this.withinSecondarySlop,
+    super.debugOwner,
+  });
 
-  /// 这一下按下要不要接（连线模式下不接；以后的 Alt 旁路也加在这里）。
   final bool Function(PointerDownEvent event) shouldClaim;
+  final bool Function(PointerDownEvent down, Offset position) withinSecondarySlop;
 
+  ValueChanged<Offset>? onPan;
+  VoidCallback? onPanEnd;
   GestureDragStartCallback? onStart;
   GestureDragUpdateCallback? onUpdate;
   VoidCallback? onEnd;
@@ -297,14 +291,15 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
   /// 正在追踪的那一根指针的按下事件；没在追踪 = null。
   PointerDownEvent? _down;
 
-  /// 已经过了阈值、起了框。
+  /// 平移从上次报出的位置算，第一次包含阈值内的位移。框选时为 null。
+  Offset? _panFrom;
   bool _started = false;
 
   @override
   bool isPointerAllowed(PointerDownEvent event) =>
       _down == null &&
       event.kind == PointerDeviceKind.mouse &&
-      event.buttons == kPrimaryButton &&
+      (event.buttons == kPrimaryButton || event.buttons == kSecondaryButton) &&
       shouldClaim(event) &&
       super.isPointerAllowed(event);
 
@@ -312,6 +307,9 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
   void addAllowedPointer(PointerDownEvent event) {
     super.addAllowedPointer(event);
     _down = event;
+    final bool pan = event.buttons == kPrimaryButton &&
+        currentMarqueeMode() == MarqueeMode.replace;
+    _panFrom = pan ? event.position : null;
     _started = false;
     // 按下当场胜出：竞技场还开着时宣布 = 关场时直接判给本识别器，InteractiveViewer 的平移识别器与
     // 连线层的单击识别器一起出局。
@@ -320,19 +318,28 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
 
   /// 从按下点到全局坐标 [position] 挪过了阈值（屏幕逻辑 px）。
   bool _pastSlop(PointerDownEvent down, Offset position) =>
-      (position - down.position).distance >= kMarqueeClickSlop;
+      down.buttons == kSecondaryButton
+          ? !withinSecondarySlop(down, position)
+          : (position - down.position).distance >= kMarqueeClickSlop;
 
-  void _start(PointerDownEvent down) {
-    _started = true;
-    onStart?.call(
-      DragStartDetails(
-        globalPosition: down.position,
-        localPosition: down.localPosition,
-      ),
-    );
-  }
-
-  void _update(PointerEvent event) {
+  void _drag(PointerDownEvent down, PointerEvent event) {
+    if (!_started && !_pastSlop(down, event.position)) return;
+    final Offset? from = _panFrom;
+    if (from != null) {
+      _started = true;
+      _panFrom = event.position;
+      if (event.position != from) onPan?.call(event.position - from);
+      return;
+    }
+    if (!_started) {
+      _started = true;
+      onStart?.call(
+        DragStartDetails(
+          globalPosition: down.position,
+          localPosition: down.localPosition,
+        ),
+      );
+    }
     onUpdate?.call(
       DragUpdateDetails(
         globalPosition: event.position,
@@ -346,24 +353,15 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
     final PointerDownEvent? down = _down;
     if (down == null || event.pointer != down.pointer) return;
     if (event is PointerMoveEvent) {
-      if (!_started) {
-        if (!_pastSlop(down, event.position)) return;
-        _start(down);
-      }
-      _update(event);
+      _drag(down, event);
     } else if (event is PointerUpEvent) {
-      if (!_started && _pastSlop(down, event.position)) {
-        _start(down);
-        _update(event);
-      }
-      if (_started) {
-        onEnd?.call();
-      } else {
-        onClick?.call(down.localPosition);
-      }
+      // 松手时补上合并的位移，已起框则沿用最后一次命中。
+      if (!_started || _panFrom != null) _drag(down, event);
+      if (_started && _panFrom == null) onEnd?.call();
+      if (!_started && down.buttons == kPrimaryButton) onClick?.call(down.localPosition);
       stopTrackingPointer(event.pointer);
     } else if (event is PointerCancelEvent) {
-      if (_started) onCancel?.call();
+      if (_started && _panFrom == null) onCancel?.call();
       stopTrackingPointer(event.pointer);
     }
   }
@@ -376,6 +374,8 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
 
   @override
   void didStopTrackingLastPointer(int pointer) {
+    if (_started && _panFrom != null) onPanEnd?.call();
+    _panFrom = null;
     _down = null;
     _started = false;
   }
@@ -384,16 +384,17 @@ class MarqueeGestureRecognizer extends OneSequenceGestureRecognizer {
   String get debugDescription => 'marquee';
 }
 
-/// 空白处的框选手势：包在 [BlankPointerDetector] 里面、连线层的单击 GestureDetector 外面——卡片盖着的地方
+/// 空白处的平移与框选：包在 [BlankPointerDetector] 里面、连线层的单击 GestureDetector 外面——卡片盖着的地方
 /// 到不了这一层，收到的就是空白处（含泳道底色）的按下。
 ///
-/// 回调坐标 = 本层局部坐标 = 舞台坐标。拖动中的点按**此刻**的渲染树把全局坐标换回舞台坐标：按下之后相机
+/// 框选用舞台坐标。拖动中的点按此刻的渲染树把全局坐标换回舞台坐标：按下之后相机
 /// 可能已经被贴边自动平移 / 滚轮挪过，指针事件里缓存的变换是按下那一刻的，不能用。
-/// [enabled] 在每次按下时问（连线模式下不接；以后的 Alt 旁路也加在这里）。
+/// [enabled] 在每次按下时问，连线模式下不接。
 class StageMarqueeDetector extends StatefulWidget {
   const StageMarqueeDetector({
     super.key,
     required this.enabled,
+    required this.onPan,
     required this.onStart,
     required this.onUpdate,
     required this.onEnd,
@@ -404,6 +405,9 @@ class StageMarqueeDetector extends StatefulWidget {
 
   final bool Function() enabled;
 
+  /// 平移量（屏幕逻辑像素）。
+  final ValueChanged<Offset> onPan;
+
   /// 起框：按下点（舞台坐标）。
   final ValueChanged<Offset> onStart;
 
@@ -413,7 +417,7 @@ class StageMarqueeDetector extends StatefulWidget {
   /// 松手收框。
   final VoidCallback onEnd;
 
-  /// 没过阈值就松手：一次点，给按下点（舞台坐标）。
+  /// 左键单击，给按下点（舞台坐标）。
   final ValueChanged<Offset> onClick;
 
   /// 框选中指针被取消。
@@ -426,6 +430,8 @@ class StageMarqueeDetector extends StatefulWidget {
 }
 
 class _StageMarqueeDetectorState extends State<StageMarqueeDetector> {
+  bool _panning = false;
+
   void _onUpdate(DragUpdateDetails details) {
     // 按着时这一层被拆了（画布切走）：命中路径照样把事件送来，不再报。
     if (!mounted) return;
@@ -442,9 +448,19 @@ class _StageMarqueeDetectorState extends State<StageMarqueeDetector> {
             () => MarqueeGestureRecognizer(
               // 读 widget 而不是构造时的值：每次按下都按最新的谓词判。
               shouldClaim: (_) => widget.enabled(),
+              withinSecondarySlop: (down, position) =>
+                  _withinClickSlop(context, down, position),
               debugOwner: this,
             ),
             (MarqueeGestureRecognizer r) => r
+              ..onPan = ((Offset delta) {
+                if (!mounted) return;
+                if (!_panning) setState(() => _panning = true);
+                widget.onPan(delta);
+              })
+              ..onPanEnd = (() {
+                if (mounted) setState(() => _panning = false);
+              })
               ..onStart = ((DragStartDetails d) {
                 if (mounted) widget.onStart(d.localPosition);
               })
@@ -460,6 +476,10 @@ class _StageMarqueeDetectorState extends State<StageMarqueeDetector> {
               }),
           ),
         },
-        child: widget.child,
+        child: MouseRegion(
+          hitTestBehavior: HitTestBehavior.deferToChild,
+          cursor: _panning ? SystemMouseCursors.grabbing : MouseCursor.defer,
+          child: widget.child,
+        ),
       );
 }
