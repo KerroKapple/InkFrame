@@ -16,6 +16,16 @@ import '../../providers/lane_collapse_controller.dart';
 import '../../util/lane_geometry.dart';
 import '../../util/viewport_focus.dart';
 
+/// 定位会触发单选，提前扣掉下一帧才占宽的检查器。
+class CanvasFocusInset extends InheritedWidget {
+  const CanvasFocusInset({super.key, required this.right, required super.child});
+
+  final double right;
+
+  @override
+  bool updateShouldNotify(CanvasFocusInset oldWidget) => right != oldWidget.right;
+}
+
 /// 单选 [node]，并把它的卡片移到 [canvasId] 视口的正中（缩放不变）。
 void focusNodeOnCanvas(
   WidgetRef ref, {
@@ -45,9 +55,11 @@ void focusNodeOnCanvas(
         )
       : const <({String id, double size})>[];
 
+  final Size viewport = ref.read(canvasViewportSizeProvider(canvasId));
+  final double inset = ref.context.getInheritedWidgetOfExactType<CanvasFocusInset>()?.right ?? 0;
   transform.value = transformCenteringRect(
     current: transform.value,
-    viewportSize: ref.read(canvasViewportSizeProvider(canvasId)),
+    viewportSize: Size(viewport.width - inset, viewport.height),
     stageRect: nodeStageRect(
       node: node,
       lanes: slices,

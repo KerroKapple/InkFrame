@@ -1984,9 +1984,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inspectorHistoryEmpty => '还没有生成过';
 
   @override
-  String get inspectorNoSelection => '选中一个节点以编辑参数';
-
-  @override
   String get inspectorHintFollowsSelection => '参数随选中节点切换';
 
   @override

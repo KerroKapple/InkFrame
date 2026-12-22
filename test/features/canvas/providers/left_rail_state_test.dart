@@ -55,6 +55,43 @@ void main() {
     expect(state(), const LeftRailState(page: LeftRailPage.characters));
   });
 
+  test('IN-3 IN-4 自动收起再恢复，记住原页，重复调用不改变状态', () {
+    control().open(LeftRailPage.assets);
+    control().autoCollapse();
+    control().autoCollapse();
+    expect(state().expanded, isFalse);
+    expect(state().autoCollapsed, isTrue);
+    expect(state(), isNot(const LeftRailState(page: LeftRailPage.assets, expanded: false)));
+
+    control().autoRestore();
+    control().autoRestore();
+    expect(state(), const LeftRailState(page: LeftRailPage.assets));
+  });
+
+  test('IN-4 手动收起后，即使画布变空再有内容也不展开', () {
+    control().toggle();
+    control().autoCollapse();
+    control().autoRestore();
+    expect(state(), const LeftRailState(expanded: false));
+  });
+
+  test('IN-4 点页键、管理链接和开合键都取消自动恢复', () {
+    control().autoCollapse();
+    control().tapPage(LeftRailPage.assets);
+    expect(state(), const LeftRailState(page: LeftRailPage.assets));
+
+    control().autoCollapse();
+    control().open(LeftRailPage.characters);
+    expect(state(), const LeftRailState(page: LeftRailPage.characters));
+
+    control().autoCollapse();
+    control().toggle();
+    expect(state(), const LeftRailState(page: LeftRailPage.characters));
+    control().toggle();
+    control().autoRestore();
+    expect(state(), const LeftRailState(page: LeftRailPage.characters, expanded: false));
+  });
+
   test('同值重设不通知（导航条与面板都 watch 它）', () {
     int notified = 0;
     container.listen<LeftRailState>(leftRailProvider, (_, _) => notified++);

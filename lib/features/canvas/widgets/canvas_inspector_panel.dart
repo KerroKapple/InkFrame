@@ -1,12 +1,10 @@
-// CanvasInspectorPanel：右侧检查器 301px（稿 300 + 1px 左沿）。
+// 右侧检查器 301px。画布页只在单选现存节点时挂载。
 //
 // 结构：页签条「属性 / 历史」→ 内容 → 自动保存失败行 → 底部说明条。
 //   - 属性：选中节点摘要（8×8 琥珀方点 + 名称 + type / role · provider）+ NodeInspectorRouter
-//     （现有 image / video / shot / result 检查器）。
+//     （按节点类型和角色分流）。
 //   - 历史：选中节点的 take 列表（inspector_history_panel.dart）。
-// PR-6 页签去重删掉了原来的「状态」页签：它只画标签、不挂交互，状态早已内嵌在各配置检查器的
-// InspectorStatusPanel 里。停在哪一页记在 inspectorTabProvider——换选中节点不重置。
-// 没选中（或多选）时两页都是同一句空态。稿上「重置」按钮无对应动作，不画。
+// 停在哪一页记在 inspectorTabProvider，换选中节点不重置。
 //
 // 历史页只在选中它时才 build：它要 watch 边控制器（「在用」标记），属性页用不着，不让属性页多一条
 // 仓储依赖。
@@ -21,8 +19,6 @@ import '../../../theme/components/ink_primitives.dart';
 import '../../../theme/primitives/ink_activatable.dart';
 import '../../../theme/tokens.dart';
 import '../models/canvas_node.dart';
-import '../providers/canvas_nodes_controller.dart';
-import '../providers/canvas_selection_controller.dart';
 import '../providers/inspector_tab.dart';
 import 'inspector_auto_save_row.dart';
 import 'inspector_history_panel.dart';
@@ -30,9 +26,10 @@ import 'node_card.dart';
 import 'node_inspector_router.dart';
 
 class CanvasInspectorPanel extends ConsumerWidget {
-  const CanvasInspectorPanel({super.key, required this.canvasId});
+  const CanvasInspectorPanel({super.key, required this.canvasId, required this.node});
 
   final String canvasId;
+  final CanvasNode node;
 
   /// 稿是 content-box：width 300 + border-left 1。
   static const double width = 301;
@@ -49,15 +46,6 @@ class CanvasInspectorPanel extends ConsumerWidget {
     final t = context.inkTypography;
     final l = context.l10n;
     final InspectorTab tab = ref.watch(inspectorTabProvider);
-    final Set<String> selected = ref.watch(canvasSelectionControllerProvider(canvasId));
-    CanvasNode? node;
-    if (selected.length == 1) {
-      final List<CanvasNode> nodes =
-          ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull ?? const <CanvasNode>[];
-      for (final CanvasNode n in nodes) {
-        if (n.id == selected.first) node = n;
-      }
-    }
 
     return Container(
       width: width,
@@ -70,34 +58,23 @@ class CanvasInspectorPanel extends ConsumerWidget {
         children: <Widget>[
           _InspectorTabs(active: tab),
           Expanded(
-            child: node == null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(InkSpacing.md),
-                      child: Text(l.inspectorNoSelection,
-                          textAlign: TextAlign.center, style: t.meta.copyWith(color: c.fg6)),
-                    ),
-                  )
-                : switch (tab) {
-                    InspectorTab.properties => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          _NodeSummary(node: node),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              child: NodeInspectorRouter(key: ValueKey<String>(node.id), node: node),
-                            ),
-                          ),
-                        ],
+            child: switch (tab) {
+              InspectorTab.properties => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _NodeSummary(node: node),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        child: NodeInspectorRouter(key: ValueKey<String>(node.id), node: node),
                       ),
-                    InspectorTab.history => InspectorHistoryPanel(canvasId: canvasId, node: node),
-                  },
+                    ),
+                  ],
+                ),
+              InspectorTab.history => InspectorHistoryPanel(canvasId: canvasId, node: node),
+            },
           ),
-          // 自动保存失败面：Clean 时不占位，失败时说清原因 + 「重试」。
-          // 挂在这一层而不是各检查器里——所有自动保存入口都要求「恰好选中一个
-          // 节点」，而本面板正是那个条件下常驻在屏上的那一层。两个页签下都在：失败不会因为
-          // 切到历史页就不存在了。
-          if (node != null) InspectorAutoSaveRow(nodeId: node.id),
+          // 两个页签都能重试自动保存。
+          InspectorAutoSaveRow(nodeId: node.id),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s12, vertical: InkSpacing.s10),
             decoration: BoxDecoration(
