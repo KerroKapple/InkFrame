@@ -75,6 +75,7 @@ void main() {
   late InMemoryNodeRepository nodes;
   late FakeProvider provider;
   late ProviderContainer container;
+  late int rowsBefore;
 
   Future<void> pump(
     WidgetTester tester, {
@@ -83,6 +84,7 @@ void main() {
     String? role,
     InkError? readFailure,
     bool keyFailure = false,
+    bool missingSource = false,
   }) async {
     final caps = fakeVideoCapabilities(
       modes: const [GenerationMode.textToVideo, GenerationMode.imageToVideo],
@@ -105,8 +107,14 @@ void main() {
     // 画布还没看到入边，提交时才从仓储读到。
     final edges = readFailure == null ? InMemoryEdgeRepository() : _UnreadableEdges(readFailure);
     if (role != null) {
+      // 上游是还没有成片的图像配置；missingSource 时上游已不在画布上。
+      final source = missingSource
+          ? 'missing'
+          : await nodes.create(
+              canvasId: 'cv1', type: 'image', nodeRole: 'config', typeConfig: const {'prompt': 'sea'},
+            );
       await edges.create(
-        canvasId: 'cv1', sourceNodeId: 'missing', targetNodeId: id, edgeType: 'data', role: role,
+        canvasId: 'cv1', sourceNodeId: source, targetNodeId: id, edgeType: 'data', role: role,
       );
     }
     final secure = keyFailure
@@ -153,6 +161,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     container = ProviderScope.containerOf(tester.element(find.byType(Scaffold)), listen: false);
+    rowsBefore = nodes.rows.length;
     if (inspector) {
       await tester.ensureVisible(generate);
       await tester.pump();
@@ -167,26 +176,32 @@ void main() {
     expect(card.kind, ToastKind.error);
     expect(card.title, text);
     expect(card.dedupeKey, isNotEmpty);
-    expect(nodes.rows, hasLength(1));
+    expect(nodes.rows, hasLength(rowsBefore));
     expect(provider.submittedTasks, isEmpty);
   }
 
-  testWidgets('IN-2.3 检查器提交时首帧不可用，保留行内错误并出卡', (tester) async {
+  testWidgets('IN-2.3 检查器提交时首帧上游还没有成片，保留行内错误并出卡', (tester) async {
     await pump(tester, bar: false, role: 'first_frame');
     await tester.tap(generate);
     await checkFailure(tester, en.errorUnresolvedInput);
   });
 
-  testWidgets('IN-2.4 提示词条提交时参考图不可用，保留行内错误并出卡', (tester) async {
+  testWidgets('IN-2.4 提示词条提交时参考图上游还没有成片，保留行内错误并出卡', (tester) async {
     await pump(tester, inspector: false, role: 'reference');
     await tester.tap(find.byKey(CanvasPromptBar.generateKey));
     await checkFailure(tester, en.errorUnresolvedInput);
   });
 
-  testWidgets('IN-2.3 尾帧不可用，两处提示共用一张卡', (tester) async {
+  testWidgets('IN-2.3 尾帧上游还没有成片，两处提示共用一张卡', (tester) async {
     await pump(tester, role: 'last_frame');
     await tester.tap(find.byKey(CanvasPromptBar.generateKey));
     await checkFailure(tester, en.errorUnresolvedInput, inline: 2);
+  });
+
+  testWidgets('IN-2.10 生成侧拦下时说明卡按原因写：来源已删除', (tester) async {
+    await pump(tester, bar: false, role: 'first_frame', missingSource: true);
+    await tester.tap(generate);
+    await checkFailure(tester, en.errorUnresolvedInputDeleted);
   });
 
   for (final meta in [false, true]) {

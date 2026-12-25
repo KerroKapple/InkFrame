@@ -595,7 +595,7 @@ class InspectorSubmitController
       );
     } on InkError catch (e) {
       final cause = e.cause;
-      final failure = e.extra['generation_input_read'] == true && cause is InkError
+      final failure = e.extra[kGenerationInputReadKey] == true && cause is InkError
           ? InspectorInkFailure(cause, inputReadFailed: true)
           : InspectorInkFailure(e);
       _setSubmitState(InspectorSubmitFailure(failure));

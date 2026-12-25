@@ -14,6 +14,7 @@ enum GenerateBlockReason {
   missingApiKey,
 }
 
+/// 第一条拦住生成的输入（按入边顺序）的原因；「此模型不使用」不拦，跳过。null = 输入都能用。
 UnresolvedReason? firstBlockingInput(Iterable<InputResolution> inputs) => inputs
     .whereType<UnresolvedInput>()
     .where((input) => input.reason != UnresolvedReason.slotNotUsed)

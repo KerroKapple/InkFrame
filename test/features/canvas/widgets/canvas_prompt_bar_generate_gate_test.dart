@@ -300,7 +300,7 @@ void main() {
     expect(_RecordingSubmit.calls.single['provider_id'], 'wanx-t2v');
   });
 
-  testWidgets('已选模型不用首帧，摘要旁提示但可以生成', (tester) async {
+  testWidgets('IN-2.9 已选模型不用首帧，摘要旁提示但可以生成', (tester) async {
     final saved = _video.copyWith(typeConfig: {
       ..._video.typeConfig,
       'provider_id': 'wanx-t2v',
