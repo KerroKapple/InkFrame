@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
 import 'package:inkframe/core/di/job_queue.dart';
 import 'package:inkframe/core/di/repositories.dart';
+import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/core/interfaces/job_queue_service.dart';
 import 'package:inkframe/core/interfaces/node_repository.dart';
@@ -19,8 +20,10 @@ import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
+import 'package:inkframe/features/canvas/providers/inspector_submit_controller.dart';
 import 'package:inkframe/features/canvas/widgets/batch_compare_overlay.dart';
 import 'package:inkframe/features/canvas/widgets/batch_results_grid.dart';
+import 'package:inkframe/features/canvas/widgets/batch_slot_parts.dart';
 import 'package:inkframe/features/canvas/widgets/image_result_inspector.dart';
 import 'package:inkframe/features/generation/generation_controller.dart';
 import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
@@ -37,6 +40,14 @@ const _kContentPolicyText =
     "The provider's content policy rejected this prompt. Adjust the prompt and try again.";
 const _kUnknownText = 'An unknown error occurred.';
 const _kEmDash = '—';
+
+class _Edges extends FakeEdgesController {
+  _Edges(super.edges);
+
+  void failRead() {
+    state = AsyncError<List<CanvasEdge>>(const LocalIOError(), StackTrace.current);
+  }
+}
 
 class _FakeNodeRepo implements NodeRepository {
   final List<(String, Map<String, Object?>)> patches =
@@ -170,9 +181,19 @@ late _FakeQueue _queue;
 late _RecordingResolver _resolver;
 late File pngFile;
 
+const _source = CanvasNode(
+  id: 's1',
+  canvasId: 'c1',
+  type: CanvasNodeType.image,
+  label: 'Shot',
+  typeConfig: {'prompt': 'cat', 'provider_id': 'wanx-image'},
+);
+
 List<Override> overridesFor(
   List<Map<String, Object?>> rows, {
   String? failResolveOn,
+  CanvasNode source = _source,
+  List<CanvasEdge> edges = const [],
 }) {
   repo = FakeBatchResultRepo(<String, Map<String, Object?>>{
     for (final r in rows) r['id']! as String: r,
@@ -182,6 +203,12 @@ List<Override> overridesFor(
   _queue = _FakeQueue();
   _resolver = _RecordingResolver(pngFile, failOn: failResolveOn);
   return <Override>[
+    canvasNodesControllerProvider.overrideWith(() => FakeNodesController([
+      source,
+      const CanvasNode(id: 'blank', canvasId: 'c1', type: CanvasNodeType.image, label: 'A'),
+    ])),
+    canvasEdgesControllerProvider.overrideWith(() => _Edges(edges)),
+    inspectorHasApiKeyProvider.overrideWith((ref, id) async => true),
     fileResolverServiceProvider.overrideWithValue(_resolver),
     batchResultRepositoryProvider.overrideWith((ref) async => repo),
     nodeRepositoryProvider.overrideWith((ref) async => _nodes),
@@ -227,48 +254,89 @@ void main() {
     sourceNodeId: 's1',
   );
 
-  for (final label in ['Rerun', 'Rerun failed slots', 'Rerun this slot', '⎘']) {
-    testWidgets('IN-2.4 $label 参考图不可用时不重跑，只出一张说明卡', (tester) async {
-      final toast = RecordingToastService();
-      final grid = label == 'Rerun' || label == 'Rerun failed slots';
-      await pumpInkApp(
-        tester,
-        Scaffold(
-          body: grid
-              ? const BatchResultsGrid(resultNode: resultNode)
-              : const Center(child: BatchCompareOverlay(resultNode: resultNode)),
+  Future<void> checkReruns(WidgetTester tester, {required bool grid, required EdgeRole role}) async {
+    const video = CanvasNode(
+      id: 's1',
+      canvasId: 'c1',
+      type: CanvasNodeType.video,
+      label: 'Video',
+      typeConfig: {'prompt': 'cat', 'provider_id': 'wanx-i2v'},
+    );
+    final source = role == EdgeRole.firstFrame ? video : _source;
+    final labels = grid ? ['Rerun', 'Rerun failed slots'] : ['Rerun this slot', '⎘'];
+    final edges = [
+      CanvasEdge(
+        id: 'e',
+        canvasId: 'c1',
+        sourceNodeId: 'blank',
+        targetNodeId: 's1',
+        edgeType: EdgeType.data,
+        role: role,
+      ),
+    ];
+    final toast = RecordingToastService();
+    await pumpInkApp(
+      tester,
+      Scaffold(
+        body: grid
+            ? const BatchResultsGrid(resultNode: resultNode)
+            : const Center(child: BatchCompareOverlay(resultNode: resultNode)),
+      ),
+      surfaceSize: Size(grid ? 400 : 1400, 900),
+      overrides: [
+        ...overridesFor(
+          [row(status: 'error', errorCode: 'download_failed', seed: 42)],
+          source: source,
+          edges: edges,
         ),
-        surfaceSize: Size(grid ? 400 : 1400, 900),
-        overrides: [
-          ...overridesFor([row(status: 'error', errorCode: 'download_failed', seed: 42)]),
-          toastServiceProvider.overrideWithValue(toast),
-          canvasNodesControllerProvider.overrideWith(() => FakeNodesController(const [
-            CanvasNode(
-              id: 's1',
-              canvasId: 'c1',
-              type: CanvasNodeType.image,
-              label: 'Shot',
-              typeConfig: {'prompt': 'cat', 'provider_id': 'wanx-image'},
-            ),
-          ])),
-          canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController(const [
-            CanvasEdge(
-              id: 'e',
-              canvasId: 'c1',
-              sourceNodeId: 'missing',
-              targetNodeId: 's1',
-              edgeType: EdgeType.data,
-            ),
-          ])),
-        ],
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(label));
-      await tester.pumpAndSettle();
-      expect(_gen.submitted, isEmpty);
-      expect(toast.titles, [tester.element(find.text(label)).l10n.errorUnresolvedInput]);
-    });
+        toastServiceProvider.overrideWithValue(toast),
+      ],
+    );
+    await tester.pumpAndSettle();
+    BatchTappable button(String label) => tester.widget<BatchTappable>(
+      find.ancestor(of: find.text(label), matching: find.byType(BatchTappable)),
+    );
+    final element = tester.element(find.text(labels.first));
+    final message = element.l10n.errorUnresolvedInput;
+    final readFailure = element.l10n.errorLocalIO;
+    final container = ProviderScope.containerOf(element, listen: false);
+    for (final label in labels) {
+      expect(button(label).onTap, isNull);
+      expect(button(label).tooltip, message);
+      await tester.tap(find.text(label), warnIfMissed: false);
+    }
+    await tester.pumpAndSettle();
+    expect(_gen.submitted, isEmpty);
+    expect(toast.titles, isEmpty);
+    edges.clear();
+    container.invalidate(canvasEdgesControllerProvider('c1'));
+    await tester.pumpAndSettle();
+    for (final label in labels) {
+      expect(button(label).onTap, isNotNull);
+    }
+    (container.read(canvasEdgesControllerProvider('c1').notifier) as _Edges).failRead();
+    await tester.pumpAndSettle();
+    for (final label in labels) {
+      expect(button(label).onTap, isNull);
+      expect(button(label).tooltip, readFailure);
+    }
   }
+
+  testWidgets('IN-2.3 首帧阻断网格重跑和重跑失败格，移除边后恢复', (tester) async {
+    await checkReruns(tester, grid: true, role: EdgeRole.firstFrame);
+  });
+
+  testWidgets('IN-2.3 首帧阻断浮层重跑和以该种子重跑，移除边后恢复', (tester) async {
+    await checkReruns(tester, grid: false, role: EdgeRole.firstFrame);
+  });
+
+  testWidgets('IN-2.4 参考图阻断网格重跑和重跑失败格，移除边后恢复', (tester) async {
+    await checkReruns(tester, grid: true, role: EdgeRole.reference);
+  });
+
+  testWidgets('IN-2.4 参考图阻断浮层重跑和以该种子重跑，移除边后恢复', (tester) async {
+    await checkReruns(tester, grid: false, role: EdgeRole.reference);
+  });
 
   late Directory pngDir;
   setUpAll(() {

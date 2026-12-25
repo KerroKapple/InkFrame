@@ -78,14 +78,46 @@ class BatchSlotImage extends ConsumerWidget {
   );
 }
 
-/// 对比浮层也可能单独打开，提前订阅来源节点和入边。
-CanvasNode? watchBatchSource(WidgetRef ref, CanvasNode result) {
+/// 网格和对比浮层都按来源配置的实时输入决定能否重跑。
+Widget batchRerunAction(
+  BuildContext context,
+  WidgetRef ref, {
+  required CanvasNode result,
+  required String label,
+  required Future<void> Function(String configNodeId) rerun,
+  required Widget child,
+  String? tooltip,
+  String? unavailable,
+}) {
   final canvasId = result.canvasId;
-  if (canvasId == null || result.sourceNodeId == null) return null;
-  final nodes = ref.watch(canvasNodesControllerProvider(canvasId)).valueOrNull;
-  final source = nodes?.where((n) => n.id == result.sourceNodeId).firstOrNull;
-  if (source != null) ref.watch(nodeInputsProvider(source));
-  return source;
+  final nodes = canvasId == null || result.sourceNodeId == null
+      ? null
+      : ref.watch(canvasNodesControllerProvider(canvasId));
+  final source = nodes?.valueOrNull
+      ?.where((n) => n.id == result.sourceNodeId && n.role == NodeRole.config)
+      .firstOrNull;
+  String? reason = unavailable;
+  if (source != null) {
+    final inputs = ref.watch(nodeInputsProvider(source));
+    reason ??= generateDisabledText(context.l10n, source, inputs, inputs.inputBlockReason);
+  } else if (nodes?.error case final InkError error) {
+    reason ??= l10nError(context, error);
+  } else if (nodes?.isLoading != true) {
+    reason ??= context.l10n.inspectorInputDeleted;
+  }
+  final enabled = source != null && reason == null;
+  return BatchTappable(
+    semanticLabel: label,
+    tooltip: enabled ? tooltip : reason,
+    onTap: enabled
+        ? () async {
+            final inputs = ref.read(nodeInputsProvider(source));
+            if (!await allowGenerate(context, ref, source, inputs) || !context.mounted) return;
+            await runBatchSlotAction(context, ref, () => rerun(source.id));
+          }
+        : null,
+    child: enabled ? child : Opacity(opacity: 0.5, child: child),
+  );
 }
 
 /// slot 动作的统一执行口：失败落 toast，不把整块面板拖进错误态——
@@ -95,13 +127,8 @@ CanvasNode? watchBatchSource(WidgetRef ref, CanvasNode result) {
 Future<void> runBatchSlotAction(
   BuildContext context,
   WidgetRef ref,
-  Future<void> Function() action, {
-  CanvasNode? rerunSource,
-}) async {
-  if (rerunSource != null) {
-    final inputs = ref.read(nodeInputsProvider(rerunSource));
-    if (!await allowGenerate(context, ref, rerunSource, inputs) || !context.mounted) return;
-  }
+  Future<void> Function() action,
+) async {
   String? message;
   try {
     await action();

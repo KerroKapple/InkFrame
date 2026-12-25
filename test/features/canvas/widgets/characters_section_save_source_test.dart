@@ -206,6 +206,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('存为角色跳过无图来源，使用配置节点固定的当前 take', (tester) async {
+    final node = await seedTarget();
+    await seedInput(node.id, role: 'reference');
+    final config = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'config',
+      label: 'Harbor',
+    );
+    for (final day in [1, 2]) {
+      final take = await nodeRepo.create(
+        canvasId: _kCanvasId,
+        type: 'image',
+        nodeRole: 'result',
+        sourceNodeId: config,
+        typeConfig: {'image_url': 'images/$day.png'},
+      );
+      nodeRepo.rows[take]!['created_at'] = DateTime.utc(2026, 1, day);
+      if (day == 1) await nodeRepo.patchTypeConfig(config, {'pinned_result_id': take});
+    }
+    await edgeRepo.create(
+      canvasId: _kCanvasId,
+      sourceNodeId: config,
+      targetNodeId: node.id,
+      edgeType: 'data',
+      role: 'first_frame',
+    );
+    await seedInput(node.id, role: 'reference', imageUrl: 'images/later.png');
+    final l = await pump(tester, node);
+    expect(find.byTooltip(l.inspectorCharactersSaveFromReferenceHint('Harbor')), findsOneWidget);
+    await tester.tap(find.text(l.inspectorCharactersSaveFromReference));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Hero');
+    await tester.pump();
+    await tester.tap(find.text(l.inspectorCharactersSave));
+    await tester.pumpAndSettle();
+    expect(assets.sources, ['/abs/$_kProjectId/$_kCanvasId/images/1.png']);
+    expect(charRepo.rows, hasLength(1));
+  });
+
   testWidgets('两条入边（first_frame 在前）→ 存的是入边区最上面那一行的图', (
     WidgetTester tester,
   ) async {

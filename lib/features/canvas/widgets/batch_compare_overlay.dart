@@ -66,8 +66,6 @@ class _BatchCompareOverlayState extends ConsumerState<BatchCompareOverlay> {
   /// ←→ 的落点。开着的时候 slot 数可能变（生成推进/重跑），读的时候一律 clamp。
   int _selected = 0;
 
-  String? get _configNodeId => widget.resultNode.sourceNodeId;
-
   BatchResultsController get _controller =>
       ref.read(batchResultsControllerProvider(widget.resultNode.id).notifier);
 
@@ -267,7 +265,6 @@ class _BatchCompareOverlayState extends ConsumerState<BatchCompareOverlay> {
             slot: slots[i],
             node: widget.resultNode,
             selected: i == selected,
-            configNodeId: _configNodeId,
           ),
         ),
       );
@@ -281,13 +278,11 @@ class _OverlaySlot extends ConsumerWidget {
     required this.slot,
     required this.node,
     required this.selected,
-    required this.configNodeId,
   });
 
   final BatchResult slot;
   final CanvasNode node;
   final bool selected;
-  final String? configNodeId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -490,11 +485,6 @@ class _OverlaySlot extends ConsumerWidget {
     final c = context.inkColors;
     final t = context.inkTypography;
     final l = context.l10n;
-    // 溯源 config 节点不在（孤儿 result）时重跑整条路都走不通：不画，不留死控件。
-    final String? cfg = configNodeId;
-    final bool canRerun = cfg != null;
-    final source = watchBatchSource(ref, node);
-    final bool canRerunSeed = canRerun && slot.seed != null;
 
     final Widget main = switch (view) {
       // 已是当前产物：状态徽标，不是按钮。
@@ -518,23 +508,15 @@ class _OverlaySlot extends ConsumerWidget {
         ),
         child: InkSecondaryButton(l.batchSetArtifact, height: 26),
       ),
-      BatchSlotView.error when canRerun => BatchTappable(
-        semanticLabel: l.batchRerunThisSlot,
-        // 稿上的字是「重跑此 slot」，可 provider 一次调用返 N 张，没有「只补第 3 张」
-        // 这种请求：点下去是整批重来、产物落新节点。字照稿不动，代价由 tooltip 说清，
-        // 与「取消」那颗同例。
+      BatchSlotView.error => batchRerunAction(
+        context,
+        ref,
+        result: node,
+        label: l.batchRerunThisSlot,
         tooltip: l.batchRerunWholeBatchHint,
-        onTap: () => unawaited(
-          runBatchSlotAction(
-            context,
-            ref,
-            () => _controller(ref).rerun(configNodeId: cfg),
-            rerunSource: source,
-          ),
-        ),
+        rerun: (id) => _controller(ref).rerun(configNodeId: id),
         child: InkSecondaryButton(l.batchRerunThisSlot, height: 26),
       ),
-      BatchSlotView.error => const SizedBox.shrink(),
       BatchSlotView.generating => BatchTappable(
         semanticLabel: l.batchActionCancel,
         // per-slot 取消不成立：一次 provider 调用返 N 张，只能整批取消。
@@ -553,46 +535,26 @@ class _OverlaySlot extends ConsumerWidget {
     return Row(
       children: <Widget>[
         Expanded(child: main),
-        if (canRerun) ...<Widget>[
-          const SizedBox(width: InkSpacing.s6),
-          BatchTappable(
-            semanticLabel: l.batchRerunWithSeed,
-            tooltip: canRerunSeed
-                ? l.batchRerunWholeBatchHint
-                : l.batchRerunWithSeedUnavailable,
-            onTap: canRerunSeed
-                ? () => unawaited(
-                    runBatchSlotAction(
-                      context,
-                      ref,
-                      () => _controller(ref).rerun(
-                        configNodeId: cfg,
-                        seedOverride: slot.seed,
-                      ),
-                      rerunSource: source,
-                    ),
-                  )
-                : null,
-            child: Container(
-              width: 32,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: canRerunSeed ? c.controlStrong : c.outline,
-                ),
-                borderRadius: BorderRadius.circular(InkRadius.s3),
-              ),
-              child: Text(
-                '⎘',
-                // 置灰前景稿上是 #4A4A4A，前景槽位里没有这档；overlayBorder 恰为该值，借槽。
-                style: t.body.copyWith(
-                  color: canRerunSeed ? c.fg4 : c.overlayBorder,
-                ),
-              ),
+        const SizedBox(width: InkSpacing.s6),
+        batchRerunAction(
+          context,
+          ref,
+          result: node,
+          label: l.batchRerunWithSeed,
+          tooltip: l.batchRerunWholeBatchHint,
+          unavailable: slot.seed == null ? l.batchRerunWithSeedUnavailable : null,
+          rerun: (id) => _controller(ref).rerun(configNodeId: id, seedOverride: slot.seed),
+          child: Container(
+            width: 32,
+            height: 28,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              border: Border.all(color: c.controlStrong),
+              borderRadius: BorderRadius.circular(InkRadius.s3),
             ),
+            child: Text('⎘', style: t.body.copyWith(color: c.fg4)),
           ),
-        ],
+        ),
       ],
     );
   }

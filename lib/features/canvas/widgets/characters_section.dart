@@ -1,8 +1,7 @@
 // CharactersSection：config 节点角色区（CH-2 起 image/video inspector 共享）。
 // 把项目级角色挂到节点（写 type_config.character_ids）+ 存为角色/从文件导入。
 // ref 支持判定按调用方口径参数化：image 要求 maxRefImages>0 且 imageToImage;
-// video 对齐 CH-1 注入门只要 maxRefImages>0（不检查 modes——r2v/omni 的参考图
-// 语义不落在 modes 里，见 generation_controller._injectCharacterRefs 拍板注释）。
+// 视频只看 maxRefImages，参考图能力不一定体现在 modes 里。
 // CharacterChip 一并公开——_PresetsSection 亦复用。命名框已收口到
 // theme/components/ink_name_dialog.dart（CH-2 残留④），本文件不再自带一份。
 
@@ -16,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/di/character_assets.dart';
 import '../../../core/di/file_resolver.dart';
 import '../../../core/errors/ink_error.dart';
+import '../../../core/graph/input_resolver.dart';
 import '../../../core/interfaces/character_asset_service.dart';
 import '../../../core/interfaces/file_resolver_service.dart';
 import '../../../core/interfaces/toast_service.dart';
@@ -35,6 +35,7 @@ import '../providers/inspector_submit_controller.dart';
 import '../providers/left_rail_state.dart';
 import '../providers/node_inputs.dart';
 import '../util/ref_image_budget.dart';
+import 'node_card.dart' show nodeRefName;
 
 /// 项目级角色一致性：把可复用角色挂到本 config 节点（写 type_config.character_ids），
 /// 并支持把已连的参考图「存为角色」。仅当 provider 支持参考图时真正生效（否则给提示）。
@@ -116,8 +117,7 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     }
   }
 
-  /// 挂载角色对参考图配额的消耗（按 `character_ids` 顺序 = 注入次序）。
-  /// 口径与 `GenerationController._injectCharacterRefs` 同源，见 util/ref_image_budget.dart。
+  /// 按挂载顺序预估角色占用的参考图配额。
   RefImageBudgetPlan _refBudget(List<Character> all, NodeInputs inputs) {
     final byId = {for (final c in all) c.id: c};
     return planRefImageBudget(
@@ -145,12 +145,8 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     final charactersAsync = ref.watch(charactersControllerProvider(projectId));
     final characters = charactersAsync.valueOrNull ?? const <Character>[];
     final inputs = ref.watch(nodeInputsProvider(widget.targetNode));
-    // 存为角色仍取第一条自带图片的来源，不限输入口。
-    final saveSource = inputs.rows
-        .map((row) => row.source)
-        .whereType<CanvasNode>()
-        .where((source) => source.imageUrl != null)
-        .firstOrNull;
+    final saveRow = inputs.rows.where((row) => row.resolution is ResolvedImage).firstOrNull;
+    final saveSource = saveRow?.nameNode;
     final supportsRefs = _supportsRefs(inputs.caps);
     final budget = supportsRefs ? _refBudget(characters, inputs) : null;
     final shortfall = budget?.shortfall ?? const <CharacterRefOutcome>[];
@@ -243,14 +239,13 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
             message: saveSource == null
                 ? context.l10n.inspectorCharactersSaveFromReferenceDisabled
                 : context.l10n.inspectorCharactersSaveFromReferenceHint(
-                    saveSource.label.isNotEmpty
-                        ? saveSource.label
-                        : saveSource.id,
+                    nodeRefName(context, saveSource),
                   ),
             child: TextButton.icon(
-              onPressed: saveSource == null
-                  ? null
-                  : () => _createFromReference(saveSource),
+              onPressed: switch (saveRow?.resolution) {
+                final ResolvedImage image => () => _createFromReference(image),
+                _ => null,
+              },
               icon: const Icon(Icons.person_add_alt_1, size: 16),
               label: Text(context.l10n.inspectorCharactersSaveFromReference),
             ),
@@ -307,18 +302,15 @@ class _CharactersSectionState extends ConsumerState<CharactersSection> {
     );
   }
 
-  Future<void> _createFromReference(CanvasNode source) async {
+  Future<void> _createFromReference(ResolvedImage image) async {
     final canvasId = widget.targetNode.canvasId;
     final projectId = widget.targetNode.projectId;
-    final rel = source.imageUrl;
-    if (canvasId == null || projectId == null || rel == null || rel.isEmpty) {
-      return;
-    }
+    if (canvasId == null || projectId == null) return;
     final String abs;
     try {
       abs = ref
           .read(fileResolverServiceProvider)
-          .resolve(projectId: projectId, canvasId: canvasId, relativePath: rel)
+          .resolve(projectId: projectId, canvasId: canvasId, relativePath: image.storedPath)
           .path;
     } on PathSecurityError catch (_) {
       return;

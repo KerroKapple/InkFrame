@@ -35,6 +35,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Generate an image on the connected node or remove the connection.';
 
   @override
+  String get errorUnresolvedInputVideo =>
+      'The upstream card is a video, and this input needs an image. Connect an image or remove this connection.';
+
+  @override
+  String get errorUnresolvedInputDeleted =>
+      'The source was deleted. Undo the deletion or remove this connection.';
+
+  @override
   String get errorNetworkTimeout => 'Network timed out. Please retry.';
 
   @override

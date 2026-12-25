@@ -25,6 +25,7 @@ import '../providers/canvas_edges_controller.dart';
 import '../providers/node_inputs.dart';
 import '../util/canvas_edge_delete.dart';
 import 'inspector_rows.dart';
+import 'node_card.dart' show nodeRefName;
 
 /// 入边行缩略图（稿：40×24）。
 const double _kThumbW = 40;
@@ -149,8 +150,8 @@ class _InputRow extends ConsumerWidget {
     final edge = row.edge;
     final canvasId = edge.canvasId;
     final ctrl = ref.read(canvasEdgesControllerProvider(canvasId).notifier);
-    final source = row.source;
-    final name = source != null && source.label.isNotEmpty ? source.label : edge.sourceNodeId;
+    final source = row.nameNode;
+    final name = source == null ? '' : nodeRefName(context, source);
     final input = row.resolution;
     final l = context.l10n;
     final label = input is ResolvedImage ? inspectorTakeLabel(l, name, row.takeNumber) : name;

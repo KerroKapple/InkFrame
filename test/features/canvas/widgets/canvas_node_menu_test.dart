@@ -325,6 +325,10 @@ class _Edges extends CanvasEdgesController {
   final List<CanvasEdge> _seed;
   final List<CanvasEdge> added = <CanvasEdge>[];
 
+  void failRead() {
+    state = AsyncError<List<CanvasEdge>>(const LocalIOError(), StackTrace.current);
+  }
+
   @override
   Future<List<CanvasEdge>> build(String canvasId) async => _seed;
 
@@ -739,23 +743,48 @@ void main() {
     });
   });
 
-  testWidgets('IN-2.4 参考图没有成片，菜单生成只出一张说明卡', (tester) async {
-    final c = await _pump(tester, nodes: [
-      _img.copyWith(typeConfig: {..._img.typeConfig, 'provider_id': 'wanx-image'}),
-      _blank,
-    ], edges: const [
+  Future<void> checkGenerate(WidgetTester tester, CanvasNode target, EdgeRole role) async {
+    final provider = role == EdgeRole.firstFrame ? 'wanx-i2v' : 'wanx-image';
+    final edges = [
       CanvasEdge(
-        id: 'ref',
+        id: 'input',
         canvasId: 'c1',
         sourceNodeId: 'blank',
-        targetNodeId: 'img',
+        targetNodeId: target.id,
         edgeType: EdgeType.data,
+        role: role,
       ),
-    ]);
-    await _openMenuOn(tester, 'img');
+    ];
+    final c = await _pump(tester, nodes: [
+      target.copyWith(typeConfig: {...target.typeConfig, 'provider_id': provider}),
+      _blank,
+    ], edges: edges);
+    await _openMenuOn(tester, target.id);
+    expect(_enabled(tester, 'Generate'), isFalse);
     await _pick(tester, 'Generate');
     expect(_RecordingSubmit.log, isEmpty);
-    expect(_toastOf(c).titles, [tester.element(_card('img')).l10n.errorUnresolvedInput]);
+    expect(_toastOf(c).titles, isEmpty);
+    edges.clear();
+    c.invalidate(canvasEdgesControllerProvider('c1'));
+    await tester.pumpAndSettle();
+    expect(_enabled(tester, 'Generate'), isTrue);
+  }
+
+  testWidgets('IN-2.3 首帧没有成片，右键生成置灰，移除边后恢复', (tester) async {
+    await checkGenerate(tester, _vid, EdgeRole.firstFrame);
+  });
+
+  testWidgets('IN-2.4 参考图没有成片，右键生成置灰，移除边后恢复', (tester) async {
+    await checkGenerate(tester, _img, EdgeRole.reference);
+  });
+
+  testWidgets('IN-2.8 边读取失败时右键生成置灰', (tester) async {
+    final c = await _pump(tester);
+    await _openMenuOn(tester, 'img');
+    expect(_enabled(tester, 'Generate'), isTrue);
+    _edgesOf(c).failRead();
+    await tester.pumpAndSettle();
+    expect(_enabled(tester, 'Generate'), isFalse);
   });
 
   testWidgets('菜单生成：有首帧时选图生视频模型', (tester) async {
