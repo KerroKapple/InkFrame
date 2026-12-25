@@ -85,6 +85,7 @@ void main() {
     InkError? readFailure,
     bool keyFailure = false,
     bool missingSource = false,
+    bool videoSource = false,
   }) async {
     final caps = fakeVideoCapabilities(
       modes: const [GenerationMode.textToVideo, GenerationMode.imageToVideo],
@@ -107,12 +108,19 @@ void main() {
     // 画布还没看到入边，提交时才从仓储读到。
     final edges = readFailure == null ? InMemoryEdgeRepository() : _UnreadableEdges(readFailure);
     if (role != null) {
-      // 上游是还没有成片的图像配置；missingSource 时上游已不在画布上。
-      final source = missingSource
-          ? 'missing'
-          : await nodes.create(
-              canvasId: 'cv1', type: 'image', nodeRole: 'config', typeConfig: const {'prompt': 'sea'},
-            );
+      // 上游默认是还没有成片的图像配置；videoSource 时是一条视频产物；missingSource 时上游已不在画布上。
+      final String source;
+      if (missingSource) {
+        source = 'missing';
+      } else if (videoSource) {
+        source = await nodes.create(
+          canvasId: 'cv1', type: 'video', nodeRole: 'result', typeConfig: const {'video_url': 'videos/a.mp4'},
+        );
+      } else {
+        source = await nodes.create(
+          canvasId: 'cv1', type: 'image', nodeRole: 'config', typeConfig: const {'prompt': 'sea'},
+        );
+      }
       await edges.create(
         canvasId: 'cv1', sourceNodeId: source, targetNodeId: id, edgeType: 'data', role: role,
       );
@@ -202,6 +210,12 @@ void main() {
     await pump(tester, bar: false, role: 'first_frame', missingSource: true);
     await tester.tap(generate);
     await checkFailure(tester, en.errorUnresolvedInputDeleted);
+  });
+
+  testWidgets('IN-2.10 生成侧拦下时说明卡按原因写：上游是视频', (tester) async {
+    await pump(tester, bar: false, role: 'first_frame', videoSource: true);
+    await tester.tap(generate);
+    await checkFailure(tester, en.errorUnresolvedInputVideo);
   });
 
   for (final meta in [false, true]) {
