@@ -73,8 +73,11 @@ class InspectorProviderNotRegistered extends InspectorSubmitError {
 }
 
 class InspectorInkFailure extends InspectorSubmitError {
-  const InspectorInkFailure(this.error);
+  const InspectorInkFailure(this.error, {this.inputReadFailed = false});
   final InkError error;
+  final bool inputReadFailed;
+
+  bool get blocksInput => inputReadFailed || error is UnresolvedInputError;
 }
 
 /// Inspector 提交四态。
@@ -591,7 +594,11 @@ class InspectorSubmitController
         const InspectorSubmitFailure(InspectorProviderNotRegistered()),
       );
     } on InkError catch (e) {
-      _setSubmitState(InspectorSubmitFailure(InspectorInkFailure(e)));
+      final cause = e.cause;
+      final failure = e.extra[kGenerationInputReadKey] == true && cause is InkError
+          ? InspectorInkFailure(cause, inputReadFailed: true)
+          : InspectorInkFailure(e);
+      _setSubmitState(InspectorSubmitFailure(failure));
     } finally {
       link.close();
     }

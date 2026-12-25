@@ -140,6 +140,18 @@ abstract class AppLocalizations {
   /// **'Generate an image on the connected node or remove the connection.'**
   String get errorUnresolvedInput;
 
+  /// No description provided for @errorUnresolvedInputVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'The upstream card is a video, and this input needs an image. Connect an image or remove this connection.'**
+  String get errorUnresolvedInputVideo;
+
+  /// No description provided for @errorUnresolvedInputDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'The source was deleted. Undo the deletion or remove this connection.'**
+  String get errorUnresolvedInputDeleted;
+
   /// No description provided for @errorNetworkTimeout.
   ///
   /// In en, this message translates to:

@@ -28,7 +28,7 @@ void main() {
     });
   });
 
-  test('IN-2.3 IN-2.4 提示词优先，其次输入，最后才是 Key', () {
+  test('IN-2.3 IN-2.4 IN-2.9 提示词优先，其次输入，最后才是 Key；此模型不使用的口不拦', () {
     const edge = (sourceNodeId: 'a', role: InputRole.reference);
     GenerateBlockReason? reason(bool empty, UnresolvedReason why) =>
         generateBlockReason(

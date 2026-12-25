@@ -6,12 +6,12 @@
 //      压根不进 `refImagePaths`（所以 BOARD 199 里"首尾帧也占配额"的说法不成立，
 //      真正抢配额的只有 reference 入边与角色图）；
 //   2. 挂载角色的参考图，按 `character_ids` 顺序追加在边连参考图**之后**
-//      （`GenerationController._injectCharacterRefs`）。
+//      （生成侧 `resolveGenerationInputs`，generation_inputs.dart）。
 //
 // 合计超限时 provider 自己 `take(maxRefImages)` 从**尾部**截断，于是掉在地上的恰好
 // 是角色图——用户显式挂上去的东西，而 UI 一个字都不说。本文件把"谁掉、掉几张"算成
-// 一个纯函数：检查器拿它在提交之前就把话说清楚（见 `CharactersSection`），
-// 生成侧拿同一个口径落日志，两边不会各算一份。
+// 一个纯函数：检查器拿它在提交之前就把话说清楚（见 `CharactersSection`）；
+// 生成侧按同样的顺序拼列表，超限时自己落一条 warn，不调用本函数。
 //
 // 【为什么不改截断顺序】角色图是用户显式挂的，边连参考图也是用户亲手连的，两者都不是
 // 系统推导出来的。保持"边连在前"有两条实打实的理由：① 边连参考图是节点本地的一次性
@@ -105,7 +105,7 @@ RefImageBudgetPlan planRefImageBudget({
   required int edgeRefCount,
   required List<CharacterRefDemand> characters,
 }) {
-  // 去重口径与注入侧 `merged.contains(abs)` 同义：同一张图只占一格配额。
+  // 去重口径与生成侧 `refs.contains(path)` 同义：同一张图只占一格配额。
   final Set<String> seen = <String>{};
   final List<CharacterRefOutcome> outcomes = <CharacterRefOutcome>[];
   // offset = 这个角色开始之前已经排在前面的张数（截断是对拼好的列表做位置截断）。

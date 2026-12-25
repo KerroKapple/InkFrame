@@ -12,7 +12,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:inkframe/core/constants/take_keys.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
 import 'package:inkframe/core/di/preferences.dart';
 import 'package:inkframe/core/di/providers.dart';
@@ -29,10 +28,12 @@ import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_history_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
+import 'package:inkframe/features/canvas/providers/current_take_controller.dart';
 import 'package:inkframe/features/canvas/providers/inspector_pending_config.dart';
 import 'package:inkframe/features/canvas/providers/node_inputs.dart';
 import 'package:inkframe/features/canvas/widgets/node_inputs_section.dart';
 import 'package:inkframe/features/notifications/providers/toast_service_provider.dart';
+import 'package:inkframe/l10n/l10n_x.dart';
 import 'package:inkframe/services/file_preferences_service.dart';
 import 'package:inkframe/theme/app_theme.dart';
 import 'package:inkframe/theme/components/ink_error_banner.dart';
@@ -174,12 +175,14 @@ void main() {
     String sourceRole = 'result',
     CanvasNodeType targetType = CanvasNodeType.video,
     String sourceLabel = 'SrcNode',
+    String? sourceConfigId,
     Map<String, Object?> sourceTypeConfig = const <String, Object?>{},
   }) async {
     final sourceId = await nodeRepo.create(
       canvasId: _kCanvasId,
       type: 'image',
       nodeRole: sourceRole,
+      sourceNodeId: sourceConfigId,
       label: sourceLabel,
       typeConfig: sourceTypeConfig,
     );
@@ -213,6 +216,7 @@ void main() {
     caps.ProviderCapabilities first, {
     List<caps.ProviderCapabilities> others = const [],
     String? lastVideo,
+    Locale locale = const Locale('en'),
   }) async {
     await pumpInkApp(
       tester,
@@ -222,7 +226,7 @@ void main() {
           child: NodeInputsSection(targetNode: target),
         ),
       ),
-      locale: const Locale('en'),
+      locale: locale,
       overrides: [
         providerCapabilitiesListProvider.overrideWithValue([first, ...others]),
         preferencesServiceProvider.overrideWithValue(
@@ -250,8 +254,8 @@ void main() {
     return (image.imageProvider as FileImage).file.path;
   }
 
-  testWidgets('IN-4.1 首帧跟随上游当前 take，原地切换缩略图和编号', (tester) async {
-    final s = await seed(role: 'first_frame', sourceRole: 'config');
+  testWidgets('IN-4.1 IN-4.3 无标题配置的首帧跟随当前 take，原地切换缩略图和编号', (tester) async {
+    final s = await seed(role: 'first_frame', sourceRole: 'config', sourceLabel: '');
     final source = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
     Future<String> addTake(int number) async {
       final id = await nodeRepo.create(
@@ -268,18 +272,69 @@ void main() {
     await addTake(2);
     final first = await addTake(1);
     await pump(tester, s.target, _bothFramesCaps);
-    expect(find.text('SrcNode · take 2'), findsOneWidget);
+    expect(find.text('Image · take 2'), findsOneWidget);
     expect(thumbPath(tester), endsWith('images/2.png'));
 
-    await containerOf(tester)
-        .read(canvasNodesControllerProvider(_kCanvasId).notifier)
-        .replaceTypeConfig(source, {TakeKeys.pinnedResultId: first});
+    final section = tester.element(find.byType(NodeInputsSection));
+    final outcome = await containerOf(tester)
+        .read(currentTakeControllerProvider(_kCanvasId))
+        .setCurrent(first, l: section.l10n);
+    expect(outcome, SetCurrentTakeOutcome.done);
     await tester.pump();
-    expect(find.text('SrcNode · take 1'), findsOneWidget);
+    expect(tester.element(find.byType(NodeInputsSection)), same(section));
+    expect(find.text('Image · take 1'), findsOneWidget);
+    expect(find.textContaining(source), findsNothing);
     expect(thumbPath(tester), endsWith('images/1.png'));
   });
 
-  testWidgets('IN-4.1 按顺序解析数据入边，默认模型同时支持首尾帧', (tester) async {
+  testWidgets('IN-4.2 首帧上游没有成片时显示中文原因，不显示缩略图', (tester) async {
+    final s = await seed(role: 'first_frame', sourceRole: 'config', sourceLabel: '');
+    await pump(tester, s.target, _bothFramesCaps, locale: const Locale('zh'));
+    expect(find.text('上游还没有成片'), findsOneWidget);
+    expect(find.text('图片'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+  });
+
+  Future<void> checkPinnedName(WidgetTester tester, String label, String name) async {
+    final config = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'config',
+      label: label,
+    );
+    final s = await seed(
+      role: 'first_frame',
+      sourceConfigId: config,
+      sourceLabel: '',
+      sourceTypeConfig: {'image_url': 'one.png'},
+    );
+    final pinned = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
+    nodeRepo.rows[pinned]!['created_at'] = DateTime.utc(2026, 1, 1);
+    final latest = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'result',
+      sourceNodeId: config,
+      typeConfig: {'image_url': 'two.png'},
+    );
+    nodeRepo.rows[latest]!['created_at'] = DateTime.utc(2026, 1, 2);
+    await pump(tester, s.target, _bothFramesCaps);
+    expect(find.text('$name · take 1'), findsOneWidget);
+    expect(thumbPath(tester), endsWith('one.png'));
+    for (final id in nodeRepo.rows.keys) {
+      expect(find.textContaining(id), findsNothing);
+    }
+  }
+
+  testWidgets('IN-4.3 空标题产物显示配置名和 take 号，不显示节点 ID', (tester) async {
+    await checkPinnedName(tester, 'Harbor', 'Harbor');
+  });
+
+  testWidgets('IN-4.3 产物和配置标题都为空时显示类型和 take 号，不显示节点 ID', (tester) async {
+    await checkPinnedName(tester, '', 'Image');
+  });
+
+  testWidgets('按顺序解析数据入边，默认模型同时支持首尾帧', (tester) async {
     final s = await seed(role: 'last_frame', sourceTypeConfig: {'image_url': 'last.png'});
     final source = edgeRepo.rows[s.edgeId]!['source_node_id'] as String;
     final first = await edgeRepo.create(
@@ -311,7 +366,7 @@ void main() {
     expect(find.byType(Image), findsNWidgets(2));
   });
 
-  testWidgets('IN-4.1 移除后撤销，同序参考图仍按生成顺序显示', (tester) async {
+  testWidgets('移除后撤销，同序参考图仍按生成顺序显示', (tester) async {
     final s = await seed(
       targetType: CanvasNodeType.image,
       sourceTypeConfig: {'image_url': 'first.png'},
@@ -395,7 +450,7 @@ void main() {
     expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(4));
   });
 
-  testWidgets('IN-4.2 尾帧按上次使用、节点保存和待写补丁切换', (tester) async {
+  testWidgets('尾帧按上次使用、节点保存和待写补丁切换', (tester) async {
     final s = await seed(
       role: 'last_frame',
       sourceTypeConfig: {'image_url': 'last.png'},
@@ -480,7 +535,7 @@ void main() {
     expect(find.text('Last frame'), findsOneWidget);
   });
 
-  testWidgets('IN-4.1 切到首帧后落库并显示缩略图', (tester) async {
+  testWidgets('切到首帧后落库并显示缩略图', (tester) async {
     final s = await seed(sourceTypeConfig: {'image_url': 'images/a.png'});
     await pump(tester, s.target, _bothFramesCaps);
     expect(find.text('Not used by this model'), findsOneWidget);

@@ -2,6 +2,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../core/errors/ink_error.dart';
+import '../core/graph/input_resolver.dart';
 import '../core/interfaces/database_restore_service.dart';
 import '../core/models/key_validation_result.dart';
 import 'generated/app_localizations.dart';
@@ -16,8 +17,15 @@ String l10nError(BuildContext context, InkError e) =>
 
 /// 同 [l10nError]，但只要一份 AppLocalizations——给「await 之后 widget 可能已经卸载」
 /// 的地方用：在 await 之前先取 `context.l10n`，失败回来时不再碰 context。
-String l10nErrorFor(AppLocalizations l10n, InkError e) =>
-    _l10nByMessageKey(l10n, e.messageKey);
+String l10nErrorFor(AppLocalizations l10n, InkError e) {
+  // 生成侧拦下的输入按原因说，与输入行、生成按钮的提示同一份文案（PRD canvas-inputs IN-2.10）。
+  if (e is UnresolvedInputError) {
+    final Object? reason = e.extra['reason'];
+    if (reason == UnresolvedReason.video.name) return l10n.errorUnresolvedInputVideo;
+    if (reason == UnresolvedReason.sourceMissing.name) return l10n.errorUnresolvedInputDeleted;
+  }
+  return _l10nByMessageKey(l10n, e.messageKey);
+}
 
 /// InkErrorCode（如从 wire 字符串还原的裸错误码）→ 本地化文案。
 /// 与 l10nError 共用同一 messageKey→ARB 映射，保持单一真相源。

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/logger.dart';
 import 'package:inkframe/core/di/preferences.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
+import 'package:inkframe/core/logging/logger_service.dart';
 import 'package:inkframe/core/models/app_preferences.dart';
 import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
@@ -46,6 +47,17 @@ const CanvasNode _video = CanvasNode(
 );
 
 late RecordingToastService _toast;
+
+class _Nodes extends FakeNodesController {
+  _Nodes(super.seed);
+
+  void failRefresh() {
+    state = AsyncError<List<CanvasNode>>(
+      const LocalIOError(extra: {'op': 'listByCanvas', 'table': 'nodes', 'db_code': '08006'}),
+      StackTrace.current,
+    ).copyWithPrevious(state);
+  }
+}
 
 class _LoadingEdges extends CanvasEdgesController {
   _LoadingEdges(this.load);
@@ -89,9 +101,17 @@ Future<void> _pump(
     surfaceSize: const Size(900, 500),
     overrides: <Override>[
       currentCanvasIdProvider.overrideWith((ref) => 'cv1'),
-      canvasNodesControllerProvider.overrideWith(() => FakeNodesController([
+      canvasNodesControllerProvider.overrideWith(() => _Nodes([
         node,
         const CanvasNode(id: 'source', label: 'A', type: CanvasNodeType.image, canvasId: 'cv1'),
+        const CanvasNode(
+          id: 'clip',
+          label: 'Clip',
+          type: CanvasNodeType.video,
+          role: NodeRole.result,
+          canvasId: 'cv1',
+          typeConfig: {'video_url': 'clip.mp4'},
+        ),
       ])),
       canvasEdgesControllerProvider.overrideWith(() =>
           loadingEdges == null ? FakeEdgesController(edges) : _LoadingEdges(loadingEdges)),
@@ -161,20 +181,104 @@ void main() {
     role: EdgeRole.firstFrame,
   );
 
-  testWidgets('加载时不拦，读取失败后禁用并解释，日志保留来源', (tester) async {
+  testWidgets('IN-2.8 边加载时不拦，读取失败后禁用并解释，日志来源为空', (tester) async {
     final load = Completer<List<CanvasEdge>>();
     final logger = RecordingLogger();
     await _pump(tester, _video, keyed: {'wanx-t2v'}, loadingEdges: load.future, logger: logger);
     expect(_tooltip(tester), isNull);
-    load.completeError(const LocalIOError(extra: {'source_node_id': 'source'}));
+    load.completeError(const LocalIOError(extra: {'op': 'listByCanvas', 'table': 'edges'}));
     await tester.pumpAndSettle();
     expect(_tooltip(tester), en.errorLocalIO);
     await _enterInField(tester);
     expect(_RecordingSubmit.calls, isEmpty);
     expect(_toast.titles, [en.errorLocalIO]);
     final warning = logger.byModule('canvas.generate').single;
-    expect(warning.extra?['source_node_id'], 'source');
-    expect(warning.extra?['reason'], 'local_io_error');
+    expect(warning.level, InkLogLevel.warn);
+    expect(warning.extra, {
+      'config_node_id': 'n1',
+      'source_node_ids': <String>[],
+      'reason': 'local_io_error',
+    });
+  });
+
+  const clip = CanvasEdge(
+    id: 'video',
+    canvasId: 'cv1',
+    sourceNodeId: 'clip',
+    targetNodeId: 'n1',
+    edgeType: EdgeType.data,
+  );
+  const deleted = CanvasEdge(
+    id: 'gone',
+    canvasId: 'cv1',
+    sourceNodeId: 'deleted',
+    targetNodeId: 'n1',
+    edgeType: EdgeType.data,
+  );
+
+  testWidgets('IN-2.8 节点刷新失败，警告只列目标的数据入边来源并保留边序', (tester) async {
+    final logger = RecordingLogger();
+    await _pump(tester, _video, logger: logger, edges: [
+      frame,
+      clip.copyWith(sortOrder: -1),
+      const CanvasEdge(
+        id: 'story',
+        canvasId: 'cv1',
+        sourceNodeId: 'other',
+        targetNodeId: 'n1',
+        edgeType: EdgeType.narrative,
+      ),
+      const CanvasEdge(
+        id: 'out',
+        canvasId: 'cv1',
+        sourceNodeId: 'n1',
+        targetNodeId: 'other',
+        edgeType: EdgeType.data,
+      ),
+    ]);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CanvasPromptBar)),
+      listen: false,
+    );
+    (container.read(canvasNodesControllerProvider('cv1').notifier) as _Nodes).failRefresh();
+    await tester.pumpAndSettle();
+    expect(_tooltip(tester), en.errorLocalIO);
+    await _enterInField(tester);
+    expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [en.errorLocalIO]);
+    final warning = logger.byModule('canvas.generate').single;
+    expect(warning.level, InkLogLevel.warn);
+    expect(warning.extra, {
+      'config_node_id': 'n1',
+      'source_node_ids': ['clip', 'source'],
+      'reason': 'local_io_error',
+    });
+  });
+
+  Future<void> checkReason(
+    WidgetTester tester,
+    CanvasEdge first,
+    CanvasEdge second,
+    String message,
+  ) async {
+    await _pump(
+      tester,
+      _image.copyWith(typeConfig: {..._image.typeConfig, 'provider_id': 'wanx-image'}),
+      keyed: {'wanx-image'},
+      edges: [second, first.copyWith(sortOrder: -1), frame.copyWith(sortOrder: -2)],
+    );
+    expect(_tooltip(tester), message);
+    await _enterInField(tester);
+    expect(_RecordingSubmit.calls, isEmpty);
+    expect(_toast.titles, [message]);
+  }
+
+  testWidgets('IN-2.10 第一条阻断边来自视频，提示和说明卡都要求换成图片', (tester) async {
+    await checkReason(tester, clip, deleted, en.errorUnresolvedInputVideo);
+  });
+
+  testWidgets('IN-2.10 第一条阻断边的来源已删除，提示和说明卡都说明可撤销', (tester) async {
+    await checkReason(tester, deleted, clip, en.errorUnresolvedInputDeleted);
   });
 
   testWidgets('IN-2.3 首帧不可用，提示词快捷键只出一张说明卡', (tester) async {
@@ -196,7 +300,7 @@ void main() {
     expect(_RecordingSubmit.calls.single['provider_id'], 'wanx-t2v');
   });
 
-  testWidgets('已选模型不用首帧，摘要旁提示但可以生成', (tester) async {
+  testWidgets('IN-2.9 已选模型不用首帧，摘要旁提示但可以生成', (tester) async {
     final saved = _video.copyWith(typeConfig: {
       ..._video.typeConfig,
       'provider_id': 'wanx-t2v',

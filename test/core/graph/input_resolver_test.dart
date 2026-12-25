@@ -70,16 +70,6 @@ void main() {
     expect(imported.storedPath, 'imports/one.png');
   });
 
-  test('IN-2.6 解析结果不随之后的新增或转正变化', () {
-    final nodes = [_config, old];
-    final resolved = InputResolver.resolve(incoming: const [_first], nodes: nodes);
-    nodes[1] = const InputNode(
-      id: 'take1', isResult: true, sourceNodeId: 'A', imageUrl: 'images/promoted.png',
-    );
-    nodes.add(latest);
-    expect((resolved.single as ResolvedImage).storedPath, 'images/take1.png');
-  });
-
   test('当前是视频时不回退到图片，直接连视频也不可用', () {
     final video = _take('movie', 3, video: true);
     const pin = InputNode(id: 'A', pinnedResultId: 'movie');

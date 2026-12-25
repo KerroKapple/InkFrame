@@ -3,7 +3,7 @@
 // 按住右键拖动不算）：
 // 右键一张没被选中的卡，画布先把选中换成它；右键一张已在多选里的卡，保持多选。
 //
-// 不可用的项置灰、不隐藏，判据全在 util/node_menu_model.dart；动作在 util/canvas_tool_actions.dart（与 Ctrl+↵ /
+// 不可用的项置灰、不隐藏，生成还要看输入和提交状态。动作在 util/canvas_tool_actions.dart（与 Ctrl+↵ /
 // Ctrl+D 共用），「在序列中定位」走 sequence/util/view_in_sequence.dart（与标签栏「在序列中查看」共用），删除走
 // canvas_node_delete.dart。键位提示从快捷键表取，与设置「快捷键」页同源。作用范围按 node_menu_model 的口径：
 // 生成 / 存为角色只对右键的那一张（菜单只在目标恰好一张时让它们可点），复制一份 / 加入泳道 / 在序列中定位 /
@@ -36,6 +36,7 @@ import '../../providers/canvas_lanes_controller.dart';
 import '../../providers/canvas_nodes_controller.dart';
 import '../../providers/canvas_selection_controller.dart';
 import '../../providers/inspector_submit_controller.dart';
+import '../../providers/node_inputs.dart';
 import '../../util/canvas_node_delete.dart';
 import '../../util/canvas_tool_actions.dart';
 import '../../util/lane_tint.dart';
@@ -204,7 +205,9 @@ InkMenuEntry<String> _buildGenerate(CanvasMenuContext c) {
       (Intent intent) => intent is CanvasGenerateIntent,
       isMac: _isMac,
     ),
-    enabled: generateTarget != null && !busy,
+    enabled: generateTarget != null &&
+        !busy &&
+        c.ref.watch(nodeInputsProvider(generateTarget)).inputBlockReason == null,
   );
 }
 

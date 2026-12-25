@@ -8,12 +8,12 @@
 //   - 异常路径：jobs.create 抛错 → result 节点 softDelete + rethrow
 
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/constants/secure_storage_keys.dart';
 import 'package:inkframe/core/errors/ink_error.dart';
-import 'dart:io';
-
 import 'package:inkframe/core/interfaces/canvas_repository.dart';
 import 'package:inkframe/core/interfaces/edge_repository.dart';
 import 'package:inkframe/core/interfaces/file_resolver_service.dart';
@@ -25,6 +25,7 @@ import 'package:inkframe/core/interfaces/style_lane_repository.dart';
 import 'package:inkframe/core/models/generation_task.dart';
 import 'package:inkframe/core/models/job_status.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart';
+import 'package:inkframe/core/paths/app_paths.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart'
     show kNodeCardSize, kResultColumnGap, kResultRowGap;
 import 'package:inkframe/features/generation/generation_controller.dart';
@@ -32,11 +33,14 @@ import 'package:inkframe/features/generation/models/job_state.dart';
 import 'package:inkframe/features/generation/providers/jobs_registry.dart';
 import 'package:inkframe/core/logging/logger_service.dart';
 import 'package:inkframe/providers/provider_registry.dart';
+import 'package:inkframe/services/file_resolver_service.dart';
+import 'package:inkframe/services/job_queue_service.dart';
 
 import '../../helpers/recording_logger.dart';
 import '../../_harness/fake_batch_result.dart';
 import '../../_harness/fake_character.dart';
 import '../../_harness/fake_providers.dart';
+import '../../_harness/fake_repositories.dart';
 import '../../_harness/fake_unit_of_work.dart';
 
 // ---- fakes ------------------------------------------------------------
@@ -49,6 +53,7 @@ class _FakeNodeRepo implements NodeRepository {
 
   int canvasReads = 0;
   final lookups = <String>[];
+  bool findThrows = false;
   bool listThrows = false;
 
   @override
@@ -97,6 +102,7 @@ class _FakeNodeRepo implements NodeRepository {
   @override
   Future<Map<String, Object?>?> findById(String id) async {
     lookups.add(id);
+    if (findThrows) throw const LocalIOError();
     return rows[id];
   }
   @override
@@ -263,9 +269,12 @@ class _FakeJobQueue implements JobQueueService {
 /// 故仅记录 events，不调 super。
 class _RecordingRegistry extends JobsRegistry {
   final List<JobState> events = [];
+  final firstTerminal = Completer<JobState>();
+
   @override
   void upsert(JobState job) {
     events.add(job);
+    if (job.isTerminal && !firstTerminal.isCompleted) firstTerminal.complete(job);
   }
 }
 
@@ -533,6 +542,105 @@ void main() {
       'role': role,
     });
   }
+
+  test('IN-1.2 IN-3.1 未固定的图像配置生成 take 3 后连线不变，落盘保留提交时的来源', () async {
+    final root = await Directory.systemTemp.createTemp('inkframe-take-');
+    addTearDown(() => root.delete(recursive: true));
+    final files = DefaultFileResolverService(DefaultAppPaths.forRoot(root));
+    final store = InMemoryNodeRepository();
+    final links = InMemoryEdgeRepository();
+    final image = await store.create(
+      canvasId: 'cvx',
+      type: 'image',
+      nodeRole: 'config',
+      typeConfig: const {'prompt': 'harbor', 'provider_id': providerId},
+    );
+    await store.update(image, {'project_id': 'proj-1'});
+    Future<String> take(int number) => store.create(
+      canvasId: 'cvx',
+      type: 'image',
+      nodeRole: 'result',
+      sourceNodeId: image,
+      typeConfig: {'image_url': 'images/$number.png'},
+    );
+    final first = await take(1);
+    await take(2);
+    final video = await store.create(canvasId: 'cvx', type: 'video', nodeRole: 'config');
+    Future<String> connect(String source, String target, String role) => links.create(
+      canvasId: 'cvx',
+      sourceNodeId: source,
+      targetNodeId: target,
+      edgeType: 'data',
+      role: role,
+    );
+    await connect(image, video, 'first_frame');
+    await links.softDelete(await connect(image, video, 'last_frame'));
+    // 用旧图做参考，确保新产物有非空快照。
+    await connect(first, image, 'reference');
+    final before = links.rows.map((id, row) => MapEntry(id, Map.of(row)));
+    final response = Completer<JobStatus>();
+    final provider = FakeProvider(
+      capabilities: fakeImageCapabilities(
+        id: providerId,
+        modes: const [GenerationMode.textToImage, GenerationMode.imageToImage],
+        maxRefImages: 1,
+      ),
+      onPoll: (_) => response.future,
+    );
+    final providers = CachingProviderRegistry({providerId: () => provider});
+    final jobQueue = InMemoryJobQueueService(
+      registry: providers,
+      fileResolver: files,
+      nodeRepo: store,
+    );
+    addTearDown(jobQueue.dispose);
+    await secure.store(SecureStorageKeys.providerApiKey(providerId), 'sk');
+    final controller = GenerationController(
+      nodes: store,
+      edges: links,
+      jobs: jobs,
+      secure: secure,
+      queue: jobQueue,
+      registry: providers,
+      resolver: files,
+      canvas: canvasRepo,
+      lanes: laneRepo,
+      characters: characters,
+      characterAssets: characterAssets,
+      batchResults: batchResults,
+      uow: FakeUnitOfWork(FakeRepositoryScope(nodes: store, edges: links, jobs: jobs)),
+      jobsRegistry: jobsRegistry,
+    );
+
+    final jobId = await controller.submitFromConfigNode(image);
+    final result = jobs.creates.single['result_node_id']! as String;
+    Map<String, Object?> config(String id) => store.rows[id]!['type_config']! as Map<String, Object?>;
+    Object? sources() => (config(result)['gen_inputs']! as Map<String, Object?>)['sources'];
+    final expected = [
+      {
+        'role': 'reference',
+        'source_node_id': first,
+        'resolved_result_id': first,
+        'resolved_path': 'canvases/cvx/images/1.png',
+      },
+    ];
+    expect(sources(), expected);
+    expect(config(result)['image_url'], isNull);
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    response.complete(JobStatus.success(remoteUrls: const [], inlineBytes: [bytes]));
+
+    final terminal = await jobsRegistry.firstTerminal.future;
+    expect(terminal, isA<JobSucceeded>());
+    expect(store.rows[result]!['source_node_id'], image);
+    expect(store.rows.values.where((row) => row['source_node_id'] == image), hasLength(3));
+    final path = 'images/$jobId-0.png';
+    expect(config(result)['image_url'], path);
+    final file = files.resolve(projectId: 'proj-1', canvasId: 'cvx', relativePath: path);
+    expect(await file.readAsBytes(), bytes);
+    expect(sources(), expected);
+    expect(config(image)['pinned_result_id'], isNull);
+    expect(links.rows, before);
+  });
 
   // ---- M2 角色一致性注入 ----------------------------------------------
   Future<String> seedConfigNodeWithCharacters({
@@ -1283,12 +1391,20 @@ void main() {
       );
     });
 
-    for (final read in ['nodes', 'edges']) {
-      test('读取 $read 失败时记录节点并阻断生成', () async {
+    for (final (operation, sources) in const [
+      ('findById', <String>[]),
+      ('listIncoming', <String>[]),
+      ('listByCanvas', ['img']),
+      ('listByCanvas', ['img', 'other']),
+    ]) {
+      test('IN-2.8 $operation 失败时记录来源 $sources 并阻断生成', () async {
         final cfg = await seedPlacedConfig();
-        nodes.listThrows = read == 'nodes';
-        edges.listThrows = read == 'edges';
-        seedDataEdge(sourceId: 'img', targetId: cfg);
+        nodes.findThrows = operation == 'findById';
+        nodes.listThrows = operation == 'listByCanvas';
+        edges.listThrows = operation == 'listIncoming';
+        for (final source in sources) {
+          seedDataEdge(sourceId: source, targetId: cfg);
+        }
 
         await expectLater(buildCtrl().submitFromConfigNode(cfg), throwsA(isA<LocalIOError>()));
 
@@ -1296,9 +1412,13 @@ void main() {
         expect(jobs.creates, isEmpty);
         expect(queue.lastTask, isNull);
         final extra = logger.byLevel(InkLogLevel.warn).single.extra!;
-        expect(extra['config_node_id'], cfg);
-        expect(extra['reason'], isNotEmpty);
-        if (read == 'nodes') expect(extra['source_node_id'], 'img');
+        expect(extra['source_node_ids'], isA<List<String>>());
+        expect(extra, {
+          'config_node_id': cfg,
+          'source_node_ids': sources,
+          'operation': operation,
+          'reason': InkErrorCode.localIOError.wire,
+        });
       });
     }
   });

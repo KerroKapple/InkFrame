@@ -19,12 +19,17 @@ import 'package:inkframe/core/interfaces/file_resolver_service.dart';
 import 'package:inkframe/core/interfaces/job_queue_service.dart';
 import 'package:inkframe/core/interfaces/node_repository.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
+import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
+import 'package:inkframe/features/canvas/providers/inspector_submit_controller.dart';
 import 'package:inkframe/features/canvas/widgets/batch_compare_overlay.dart';
+import 'package:inkframe/features/canvas/widgets/batch_slot_parts.dart';
 import 'package:inkframe/features/generation/generation_controller.dart';
 import 'package:inkframe/features/generation/models/job_state.dart';
 import 'package:inkframe/features/generation/providers/jobs_registry.dart';
 
 import '../../../_harness/fake_batch_result.dart';
+import '../../../_harness/fake_canvas.dart';
 import '../../../_harness/fake_unit_of_work.dart';
 import '../../../_harness/test_app.dart';
 
@@ -186,6 +191,17 @@ List<Override> overridesFor(
   _queue = _FakeQueue();
   _resolver = _RecordingResolver(pngFile, failOn: failResolveOn);
   return <Override>[
+    canvasNodesControllerProvider.overrideWith(() => FakeNodesController(const [
+      CanvasNode(
+        id: 's1',
+        canvasId: 'c1',
+        type: CanvasNodeType.image,
+        label: 'Shot',
+        typeConfig: {'prompt': 'cat', 'provider_id': 'wanx-image'},
+      ),
+    ])),
+    canvasEdgesControllerProvider.overrideWith(() => FakeEdgesController()),
+    inspectorHasApiKeyProvider.overrideWith((ref, id) async => true),
     fileResolverServiceProvider.overrideWithValue(_resolver),
     if (jobs != null)
       jobsRegistryProvider.overrideWith(() => _StubRegistry(jobs)),
@@ -531,6 +547,21 @@ void main() {
   });
 
   group('⎘ 以该种子重跑', () {
+    testWidgets('找不到来源配置时，重跑和以该种子重跑都禁用', (tester) async {
+      await pumpOverlay(
+        tester,
+        [row(id: 'b1', slotIndex: 0, status: 'error', seed: 42)],
+        node: resultNode.copyWith(sourceNodeId: 'missing'),
+      );
+      for (final label in ['Rerun this slot', '⎘']) {
+        final action = tester.widget<BatchTappable>(
+          find.ancestor(of: find.text(label), matching: find.byType(BatchTappable)),
+        );
+        expect(action.onTap, isNull);
+        expect(action.tooltip, 'Source deleted');
+      }
+    });
+
     testWidgets('有 seed → 可点，带 seedOverride 透传', (tester) async {
       await pumpOverlay(tester, [
         row(

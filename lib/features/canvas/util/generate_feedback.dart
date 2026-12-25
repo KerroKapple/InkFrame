@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/di/logger.dart';
 import '../../../core/errors/ink_error.dart';
+import '../../../core/graph/input_resolver.dart';
 import '../../../core/interfaces/toast_service.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../l10n/l10n_x.dart';
@@ -24,8 +25,14 @@ String? generateDisabledText(
   return switch (reason) {
     GenerateBlockReason.emptyPrompt =>
       video ? l.inspectorVideoGenerateDisabledEmptyPrompt : l.inspectorGenerateDisabledEmptyPrompt,
-    GenerateBlockReason.unresolvedInput =>
-      error is InkError ? l10nErrorFor(l, error) : l.errorUnresolvedInput,
+    GenerateBlockReason.unresolvedInput when error is InkError => l10nErrorFor(l, error),
+    GenerateBlockReason.unresolvedInput => switch (firstBlockingInput(
+      inputs.rows.map((row) => row.resolution),
+    )) {
+      UnresolvedReason.video => l.errorUnresolvedInputVideo,
+      UnresolvedReason.sourceMissing => l.errorUnresolvedInputDeleted,
+      _ => l.errorUnresolvedInput,
+    },
     GenerateBlockReason.missingApiKey =>
       video ? l.inspectorVideoGenerateDisabledNoKey : l.inspectorGenerateDisabledNoKey,
     null => null,
@@ -51,7 +58,7 @@ Future<bool> allowGenerate(
       'generation input read failed',
       extra: {
         'config_node_id': node.id,
-        'source_node_id': ?error.extra['source_node_id'],
+        'source_node_ids': inputs.sourceNodeIds,
         'reason': error.code.wire,
       },
     );

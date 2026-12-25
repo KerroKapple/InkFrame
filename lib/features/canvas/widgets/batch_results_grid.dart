@@ -106,7 +106,6 @@ class BatchResultsGrid extends ConsumerWidget {
       (s) => batchSlotViewOf(s) == BatchSlotView.error,
     );
 
-    final source = hasFailed ? watchBatchSource(ref, resultNode) : null;
     final rows = <Widget>[];
     for (var i = 0; i < slots.length; i += 2) {
       if (i > 0) rows.add(const SizedBox(height: InkSpacing.s6));
@@ -136,20 +135,14 @@ class BatchResultsGrid extends ConsumerWidget {
         // 孤儿 result（溯源 config 节点已不在）同理：重跑整条路都走不通。
         if (hasFailed && configNodeId != null) ...<Widget>[
           const SizedBox(height: InkSpacing.s12),
-          BatchTappable(
-            semanticLabel: l.batchRerunFailed,
-            onTap: () => unawaited(
-              runBatchSlotAction(
-                context,
-                ref,
-                () => ref
-                    .read(
-                      batchResultsControllerProvider(resultNode.id).notifier,
-                    )
-                    .rerunFailed(configNodeId: configNodeId),
-                rerunSource: source,
-              ),
-            ),
+          batchRerunAction(
+            context,
+            ref,
+            result: resultNode,
+            label: l.batchRerunFailed,
+            rerun: (id) => ref
+                .read(batchResultsControllerProvider(resultNode.id).notifier)
+                .rerunFailed(configNodeId: id),
             child: InkSecondaryButton(l.batchRerunFailed),
           ),
         ],
@@ -304,7 +297,6 @@ class _BatchSlotTile extends ConsumerWidget {
     final typo = context.inkTypography;
     final l = context.l10n;
     final String? configNodeId = node.sourceNodeId;
-    final source = view == BatchSlotView.error ? watchBatchSource(ref, node) : null;
 
     BatchResultsController controller() =>
         ref.read(batchResultsControllerProvider(node.id).notifier);
@@ -331,19 +323,18 @@ class _BatchSlotTile extends ConsumerWidget {
         ),
       ),
       // 溯源 config 节点不在（孤儿 result）时重跑走不通：整个动作词不画。
-      BatchSlotView.error when configNodeId != null => word(
-        l.batchActionRerun,
-        colors.danger,
+      BatchSlotView.error when configNodeId != null => batchRerunAction(
+        context,
+        ref,
+        result: node,
+        label: l.batchActionRerun,
         // 「重跑」是整批重来、产物落新节点——单格重跑在架构上不成立，代价（一整批的
         // 额度）得在点之前讲清楚，与「取消」那一格同例。
-        tip: l.batchRerunWholeBatchHint,
-        onTap: () => unawaited(
-          runBatchSlotAction(
-            context,
-            ref,
-            () => controller().rerun(configNodeId: configNodeId),
-            rerunSource: source,
-          ),
+        tooltip: l.batchRerunWholeBatchHint,
+        rerun: (id) => controller().rerun(configNodeId: id),
+        child: Text(
+          l.batchActionRerun,
+          style: typo.monoNano.copyWith(color: colors.danger),
         ),
       ),
       BatchSlotView.error => const SizedBox.shrink(),

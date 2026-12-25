@@ -12,6 +12,8 @@
   "errorContentPolicy": "The provider's content policy rejected this prompt. Adjust the prompt and try again.",
   "errorInvalidParameter": "The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.",
   "errorUnresolvedInput": "Generate an image on the connected node or remove the connection.",
+  "errorUnresolvedInputVideo": "The upstream card is a video, and this input needs an image. Connect an image or remove this connection.",
+  "errorUnresolvedInputDeleted": "The source was deleted. Undo the deletion or remove this connection.",
   "errorNetworkTimeout": "Network timed out. Please retry.",
   "errorNetworkOffline": "Couldn't reach the provider. Check your network connection, then retry.",
   "errorProviderServer": "The provider service is unavailable. Please retry.",

@@ -18,6 +18,7 @@ import 'package:inkframe/core/errors/ink_error.dart';
 import 'package:inkframe/core/interfaces/toast_service.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
 import 'package:inkframe/features/canvas/providers/canvas_capsule.dart';
+import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_history_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_lanes_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
@@ -119,6 +120,31 @@ void main() {
   Map<String, Object?> stored() => nodes.rows[cfg]!['type_config']! as Map<String, Object?>;
   Map<String, Object?> memory() =>
       container.read(nodesProvider).requireValue.firstWhere((CanvasNode n) => n.id == cfg).typeConfig;
+
+  test('IN-1.1 设 take 1 为当前只改图像配置，视频首帧连线和已删边不变', () async {
+    await nodes.hardDelete(t3);
+    final video = await nodes.create(canvasId: _cid, type: 'video', nodeRole: 'config');
+    Future<String> frame(String role) => edges.create(
+      canvasId: _cid,
+      sourceNodeId: cfg,
+      targetNodeId: video,
+      edgeType: 'data',
+      role: role,
+    );
+    await frame('first_frame');
+    await edges.softDelete(await frame('last_frame'));
+    container.invalidate(nodesProvider);
+    await container.read(nodesProvider.future);
+    final edgesProvider = canvasEdgesControllerProvider(_cid);
+    container.listen(edgesProvider, (_, _) {});
+    await container.read(edgesProvider.future);
+    final before = edges.rows.map((id, row) => MapEntry(id, Map.of(row)));
+
+    expect(await setCurrent(t1), SetCurrentTakeOutcome.done);
+
+    expect(edges.rows, before);
+    expect(stored()[TakeKeys.pinnedResultId], t1);
+  });
 
   test('setCurrent：写 pinned_result_id、入栈一步、出胶囊', () async {
     expect(await setCurrent(t1), SetCurrentTakeOutcome.done);

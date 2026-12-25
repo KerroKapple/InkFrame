@@ -11,6 +11,7 @@ import '../models/canvas_edge.dart';
 import '../models/canvas_node.dart';
 import '../util/canvas_inputs.dart';
 import '../util/generate_gate.dart';
+import '../util/input_source_name.dart';
 import '../util/take_numbers.dart';
 import 'canvas_edges_controller.dart';
 import 'canvas_nodes_controller.dart';
@@ -19,6 +20,9 @@ import 'inspector_pending_config.dart';
 typedef NodeInputRow = ({
   CanvasEdge edge,
   CanvasNode? source,
+
+  /// 行上显示名字用的节点：无名产物取它的配置卡（见 util/input_source_name.dart）。
+  CanvasNode? nameNode,
   InputResolution resolution,
   int? takeNumber,
 });
@@ -28,11 +32,15 @@ typedef NodeInputs = ({
   String? defaultProviderId,
   ProviderCapabilities? caps,
   List<NodeInputRow> rows,
+  List<String> sourceNodeIds,
   int refCount,
   Object? loadError,
 });
 
 extension NodeInputGate on NodeInputs {
+  /// 菜单和重跑在点击时再检查提示词和 Key。
+  GenerateBlockReason? get inputBlockReason => blockReason(promptEmpty: false, hasApiKey: true);
+
   GenerateBlockReason? blockReason({required bool promptEmpty, required bool hasApiKey}) =>
       generateBlockReason(
         promptEmpty: promptEmpty,
@@ -98,11 +106,15 @@ final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(
       providerId: id,
       defaultProviderId: saved is String ? null : id,
       caps: caps,
+      sourceNodeIds: edgesAsync?.hasError == true
+          ? const <String>[]
+          : [for (final edge in incoming) edge.sourceNodeId],
       rows: [
         for (final (index, input) in inputs.indexed)
           (
             edge: incoming[index],
             source: byId[input.sourceNodeId],
+            nameNode: inputNameNode(byId[input.sourceNodeId], byId),
             resolution: input,
             takeNumber: input is ResolvedImage ? numbers[input.resolvedResultId] : null,
           ),

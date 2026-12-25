@@ -115,6 +115,9 @@ class ProviderNotRegisteredError extends GenerationError {
   String toString() => 'ProviderNotRegisteredError(provider=$providerId)';
 }
 
+/// 读入边 / 节点失败时给 LocalIOError 打的标记（extra 键）：检查器和提示词条据此弹输入错误卡。
+const String kGenerationInputReadKey = 'generation_input_read';
+
 class GenerationController {
   GenerationController({
     required this.nodes,
@@ -174,19 +177,23 @@ class GenerationController {
     }) async {
       try {
         return await read();
-      } on InkError catch (e) {
+      } on InkError catch (e, st) {
         logger?.warn(
           _logModule,
           'generation input read failed',
           extra: {
             'config_node_id': configNodeId,
-            if (sources.length == 1) 'source_node_id': sources.single,
-            if (sources.length > 1) 'source_node_ids': sources.toList(),
+            'source_node_ids': sources.toList(),
             'operation': operation,
-            'reason': e.toString(),
+            'reason': e.code.wire,
           },
         );
-        rethrow;
+        // 标明失败阶段，保留原错误供界面翻译。
+        throw LocalIOError(
+          extra: {...e.extra, kGenerationInputReadKey: true},
+          cause: e,
+          stackTrace: st,
+        );
       }
     }
 

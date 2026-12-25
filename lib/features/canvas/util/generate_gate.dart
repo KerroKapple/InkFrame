@@ -14,6 +14,13 @@ enum GenerateBlockReason {
   missingApiKey,
 }
 
+/// 第一条拦住生成的输入（按入边顺序）的原因；「此模型不使用」不拦，跳过。null = 输入都能用。
+UnresolvedReason? firstBlockingInput(Iterable<InputResolution> inputs) => inputs
+    .whereType<UnresolvedInput>()
+    .where((input) => input.reason != UnresolvedReason.slotNotUsed)
+    .firstOrNull
+    ?.reason;
+
 /// 「生成」点不动的原因；null = 可以点。
 ///
 /// 在途（提交中 / 生成中）不在这里判：检查器在途时整块换成进度视图，提示词条自己按在途置灰——
@@ -25,8 +32,7 @@ GenerateBlockReason? generateBlockReason({
   bool inputReadFailed = false,
 }) {
   if (promptEmpty) return GenerateBlockReason.emptyPrompt;
-  if (inputReadFailed ||
-      inputs.whereType<UnresolvedInput>().any((i) => i.reason != UnresolvedReason.slotNotUsed)) {
+  if (inputReadFailed || firstBlockingInput(inputs) != null) {
     return GenerateBlockReason.unresolvedInput;
   }
   if (!hasApiKey) return GenerateBlockReason.missingApiKey;

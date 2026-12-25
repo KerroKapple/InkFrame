@@ -2,6 +2,7 @@ import '../../../core/constants/take_keys.dart';
 import '../../../core/models/gen_inputs.dart';
 import '../models/canvas_edge.dart';
 import '../models/canvas_node.dart';
+import 'input_source_name.dart';
 import 'take_numbers.dart';
 
 typedef ResultInputSource = ({
@@ -35,12 +36,8 @@ List<ResultInputSource> resultInputSources(CanvasNode result, List<CanvasNode> n
     if (target != null && (target.role != NodeRole.result || target.type != CanvasNodeType.image)) {
       continue;
     }
-    final source = byId[input.sourceNodeId];
-    final name = [source?.label, byId[target?.sourceNodeId]?.label, target?.label]
-        .whereType<String>()
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .firstOrNull;
+    final source = inputNameNode(byId[input.sourceNodeId], byId, result: target);
+    final name = source?.label.trim() ?? '';
 
     // 新快照相对项目，旧快照和节点路径相对画布。
     final image = target?.imageUrl?.replaceAll(r'\', '/');
@@ -49,7 +46,7 @@ List<ResultInputSource> resultInputSources(CanvasNode result, List<CanvasNode> n
         : 'canvases/${target?.canvasId ?? result.canvasId}/$image';
     rows.add((
       role: role,
-      name: name ?? path.split('/').last,
+      name: name.isEmpty ? path.split('/').last : name,
       target: target,
       takeNumber: target == null ? null : numbers[target.id],
       imageChanged: target != null && current != path,
