@@ -207,23 +207,27 @@ void main() {
     await tester.pump();
   }
 
+  Future<void> checkDisabled(WidgetTester tester, CanvasNodeType type) async {
+    final en = lookupAppLocalizations(const Locale('en'));
+    await pump(tester, type, connectImage: true);
+    expect(find.text(en.inspectorInputNoImage), findsOneWidget);
+    expect(tester.widget<FilledButton>(generate).onPressed, isNull);
+    expect(find.byTooltip(en.errorUnresolvedInput), findsNWidgets(2));
+    expect(tester.widget<InspectorStatusBinding>(find.byType(InspectorStatusBinding)).providerId,
+        provider.capabilities.providerId);
+    await tester.tap(generate, warnIfMissed: false);
+    await tester.tap(find.byKey(CanvasPromptBar.generateKey), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(provider.submittedTasks, isEmpty);
+  }
+
+  testWidgets('IN-2.3 首帧没有成片，检查器和提示词条都禁用生成',
+      (tester) => checkDisabled(tester, CanvasNodeType.video));
+  testWidgets('IN-2.4 参考图没有成片，检查器和提示词条都禁用生成',
+      (tester) => checkDisabled(tester, CanvasNodeType.image));
+
   for (final type in [CanvasNodeType.image, CanvasNodeType.video]) {
     group(type.name, () {
-      final id = type == CanvasNodeType.video ? 'IN-2.3' : 'IN-2.4';
-      testWidgets('$id 上游没有成片，检查器和提示词条都禁用生成', (tester) async {
-        final en = lookupAppLocalizations(const Locale('en'));
-        await pump(tester, type, connectImage: true);
-        expect(find.text(en.inspectorInputNoImage), findsOneWidget);
-        expect(tester.widget<FilledButton>(generate).onPressed, isNull);
-        expect(find.byTooltip(en.errorUnresolvedInput), findsNWidgets(2));
-        expect(tester.widget<InspectorStatusBinding>(find.byType(InspectorStatusBinding)).providerId,
-            provider.capabilities.providerId);
-        await tester.tap(generate, warnIfMissed: false);
-        await tester.tap(find.byKey(CanvasPromptBar.generateKey), warnIfMissed: false);
-        await tester.pumpAndSettle();
-        expect(provider.submittedTasks, isEmpty);
-      });
-
       for (final afterSave in [false, true]) {
         testWidgets('防抖${afterSave ? '后' : '前'}点检查器生成，落库和实发都用新提示词', (tester) async {
           await pump(tester, type);

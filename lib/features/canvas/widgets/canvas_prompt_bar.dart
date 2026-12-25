@@ -251,7 +251,7 @@ class _PromptBarBodyState extends ConsumerState<_PromptBarBody> {
     ];
     final String prefix =
         ref.watch(canvasBaseStyleProvider(widget.canvasId)).valueOrNull?.prefix.trim() ?? '';
-    final InspectorSubmitState submitState = ref.watch(inspectorSubmitControllerProvider(node.id));
+    final InspectorSubmitState submitState = watchInspectorSubmit(context, ref, node.id);
     final bool busy = submitState is InspectorSubmitSubmitting || submitState is InspectorSubmitRunning;
     // 预估费用：检查器补丁（服务商 / 画质 / 批量 / 时长……）与输入框当前内容一并作 pending——检查器那边
     // 同样是「已存 typeConfig + 本地值」，两处同一个数；提示词随打字重算，不等防抖落库。

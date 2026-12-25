@@ -400,7 +400,7 @@ void main() {
     // 入边（存量数据 / 撤销夹缝），无序就意味着"用哪张图"在两次运行之间漂。
     // 末尾的 `e.id` 不是装饰——sort_order 与 created_at 都可能并列，少了它就
     // 不是全序，顺序仍可能漂。
-    test('IN-4.1 画布、入边和出边查询使用同一全序', () async {
+    test('画布、入边和出边查询使用同一全序', () async {
       const String fullOrder =
           'ORDER BY e.sort_order ASC, e.created_at ASC, e.id ASC';
       for (final (String name, Future<void> Function(_SpySession) run) in <

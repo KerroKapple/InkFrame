@@ -14,12 +14,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/interfaces/toast_service.dart';
 import '../../../l10n/l10n_x.dart';
 import '../../../theme/app_theme.dart';
 import '../../../theme/tokens.dart';
 import '../../generation/models/job_state.dart';
 import '../../generation/providers/jobs_registry.dart';
 import '../../generation/services/node_cost.dart';
+import '../../notifications/providers/toast_service_provider.dart';
 import '../models/canvas_node.dart';
 import '../providers/inspector_submit_controller.dart';
 import '../providers/node_inputs.dart';
@@ -54,6 +56,22 @@ String inspectorSubmitErrorText(BuildContext context, InspectorSubmitError e) {
   };
 }
 
+/// 检查器和提示词条共用一张输入错误卡，只在提交失败时弹出。
+InspectorSubmitState watchInspectorSubmit(BuildContext context, WidgetRef ref, String nodeId) {
+  final provider = inspectorSubmitControllerProvider(nodeId);
+  ref.listen(provider, (_, next) {
+    if (next case InspectorSubmitFailure(error: final InspectorInkFailure failure)
+        when failure.blocksInput) {
+      ref.read(toastServiceProvider).show(
+        inspectorSubmitErrorText(context, failure),
+        kind: ToastKind.error,
+        dedupeKey: 'generation-input:$nodeId',
+      );
+    }
+  });
+  return ref.watch(provider);
+}
+
 /// hasApiKey 解析 + disabled 原因分层，再委托 InspectorStatusPanel。
 /// image / video Inspector 复用。
 class InspectorStatusBinding extends ConsumerWidget {
@@ -79,7 +97,7 @@ class InspectorStatusBinding extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final nodeId = node.id;
-    final state = ref.watch(inspectorSubmitControllerProvider(nodeId));
+    final state = watchInspectorSubmit(context, ref, nodeId);
     // 真实进度来源：注册表里该节点的活跃 job（覆盖提交控制器的瞬时态）；
     // 无活跃 job 时回落到提交控制器态（idle 按钮 / 提交前的失败）。
     final activeJob = ref.watch(
