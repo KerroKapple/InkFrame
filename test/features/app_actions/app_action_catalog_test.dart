@@ -309,7 +309,7 @@ void main() {
       expect(save.disabledReason(c, rig.l), rig.l.appActionReasonSelectOneImage);
     });
 
-    testWidgets('IN-2.4 命令面板生成遇到视频参考图，只出一张说明卡', (tester) async {
+    testWidgets('IN-2.4 IN-2.10 命令面板生成遇到视频参考图，只出一张说明卡，写明上游是视频', (tester) async {
       final rig = await _pump(
         tester,
         _onCanvas,
@@ -331,7 +331,7 @@ void main() {
       await _row(AppActionIds.generate).run(rig.c);
       await tester.pumpAndSettle();
       final toast = rig.container.read(toastServiceProvider) as RecordingToastService;
-      expect(toast.titles, [rig.l.errorUnresolvedInput]);
+      expect(toast.titles, [rig.l.errorUnresolvedInputVideo]);
     });
 
     testWidgets('没选中 → 生成灰着，原因「选中一个配置节点才能生成」', (tester) async {
