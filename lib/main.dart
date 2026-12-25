@@ -24,7 +24,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app.dart';
@@ -34,6 +33,7 @@ import 'core/di/database.dart';
 import 'core/di/job_queue.dart';
 import 'core/di/logger.dart';
 import 'core/di/notification_sound.dart';
+import 'core/di/package_info.dart';
 import 'core/di/paths.dart';
 import 'core/di/preferences.dart';
 import 'core/di/providers.dart';
@@ -148,9 +148,9 @@ void main() {
         }
       }
 
-      // app 版本从平台读一次，注入 CrashReporter（崩溃文件含版本，便于事后归因）。
-      final PackageInfo pkg =
-          await lifecycle.timeAsync('package_info', PackageInfo.fromPlatform);
+      // app 版本读一次注入 CrashReporter（崩溃文件含版本，便于事后归因）；与应用内走同一个入口，
+      // macOS 发布包也是完整版本号（见 core/di/package_info.dart）。
+      final pkg = await lifecycle.timeAsync('package_info', readAppPackageInfo);
       final String appVersion =
           pkg.version.isEmpty ? 'unknown' : '${pkg.version}+${pkg.buildNumber}';
       final FileCrashReporter crashReporter = FileCrashReporter(

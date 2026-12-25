@@ -100,10 +100,12 @@ version: 0.1.0+1000    # 语义版本+build number
 ```bash
 flutter build macos --release \
   --build-name=0.1.0-beta.1 \
-  --build-number=1023
+  --build-number=1023 \
+  --dart-define=INKFRAME_BUILD_NAME=0.1.0-beta.1
 ```
 
 CI 由 git tag 推导：`v0.1.0-beta.1` → build-name = `0.1.0-beta.1`，build-number 用 GitHub run number。
+Apple 平台会改写构建版本号，所以应用从 `INKFRAME_BUILD_NAME` 读取完整版本号。
 
 ---
 
@@ -206,9 +208,9 @@ flutter analyze --fatal-infos
 flutter test --coverage
 
 # Step 7: 平台构建
-flutter build macos --release --build-name=$VERSION --build-number=$BUILD
+flutter build macos --release --build-name=$VERSION --build-number=$BUILD --dart-define=INKFRAME_BUILD_NAME=$VERSION
 # 或
-flutter build windows --release --build-name=$VERSION --build-number=$BUILD
+flutter build windows --release --build-name=$VERSION --build-number=$BUILD --dart-define=INKFRAME_BUILD_NAME=$VERSION
 
 # Step 8: 签名 / 公证 / 打包（见后续章节）
 ```
