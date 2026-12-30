@@ -1,7 +1,7 @@
 // config 卡图区的文字（提示词条与节点文字稿）：
 //   - 正文（提示词 / 文本 / 镜头备注）贴图区顶部、最多三行省略，12 / 1.55 fg2；
 //     以前是两行 11px fg6 沉在图区左下角——一大块空盒子底下一条灰字。
-//   - video config 的「起始帧 ← X · 运镜」挪到底部单独一行，不再顶掉提示词；
+//   - video config 的「首帧 ← X · 运镜」挪到底部单独一行，不再顶掉提示词；
 //     image config 设了镜头语言时底部一行镜头语言摘要。
 //   - 画布缩到 0.6 以下：正文与摘要都收起，只留居中的类型图标。
 //   - result 占位（还没出图）照旧是左下角小字，不跟着改。
@@ -187,7 +187,7 @@ void main() {
         reason: '摘要行贴图区底部');
   });
 
-  testWidgets('video config：提示词照画在顶部，「起始帧 ← X · 运镜」挪到底部单独一行', (tester) async {
+  testWidgets('video config：提示词照画在顶部，「首帧 ← X · 运镜」挪到底部单独一行', (tester) async {
     const CanvasNode still = CanvasNode(
       id: 'img',
       label: 'Ref still',

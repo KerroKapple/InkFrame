@@ -694,13 +694,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get inspectorInputUnused => '此模型不使用';
 
   @override
-  String get inspectorRoleReference => '参考帧';
+  String get inspectorRoleReference => '参考图';
 
   @override
-  String get inspectorRoleFirstFrame => '起始帧';
+  String get inspectorRoleFirstFrame => '首帧';
 
   @override
-  String get inspectorRoleLastFrame => '结束帧';
+  String get inspectorRoleLastFrame => '尾帧';
 
   @override
   String get canvasEdgeLabelReference => '参考';
@@ -1777,7 +1777,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get canvasCreateMenuAsLastFrame => '当尾帧 · 新建视频配置';
 
   @override
-  String get canvasCreateMenuAsReference => '当参考 · 新建图像配置';
+  String get canvasCreateMenuAsReference => '当参考图 · 新建图像配置';
 
   @override
   String get canvasCreateMenuNextShot => '下一镜（叙事）';

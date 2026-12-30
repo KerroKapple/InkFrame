@@ -231,7 +231,7 @@ String? _providerIdOf(CanvasNode config) {
   return v is String && v.isNotEmpty ? v : null;
 }
 
-/// 进入 config 的 data 边，按角色（起始帧 → 结束帧 → 参考）再 sortOrder 排。
+/// 进入 config 的 data 边，按角色（首帧 → 尾帧 → 参考图）再 sortOrder 排。
 List<CanvasEdge> _inputsOf(GalleryGraph graph, String canvasId, String configId) {
   int rank(EdgeRole r) => switch (r) {
         EdgeRole.firstFrame => 0,

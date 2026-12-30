@@ -489,8 +489,8 @@ void main() {
     });
 
     test('标签文字变了（切语言）→ 重画', () {
-      expect(make(firstFrameLabel: '起始帧').shouldRepaint(make()), isTrue);
-      expect(make(lastFrameLabel: '结束帧').shouldRepaint(make()), isTrue);
+      expect(make(firstFrameLabel: '首帧').shouldRepaint(make()), isTrue);
+      expect(make(lastFrameLabel: '尾帧').shouldRepaint(make()), isTrue);
       expect(make(referenceLabel: '参考').shouldRepaint(make()), isTrue);
     });
 

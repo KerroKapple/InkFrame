@@ -48,10 +48,16 @@ const _result = CanvasNode(
   },
 );
 
-Future<ProviderContainer> _pump(WidgetTester tester, CanvasNode result, List<CanvasNode> takes) async {
+Future<ProviderContainer> _pump(
+  WidgetTester tester,
+  CanvasNode result,
+  List<CanvasNode> takes, {
+  Locale locale = const Locale('en'),
+}) async {
   await pumpInkApp(
     tester,
     Scaffold(body: ResultParamsGroup(node: result)),
+    locale: locale,
     overrides: [
       canvasNodesControllerProvider.overrideWith(() => FakeNodesController([_source, ...takes, result])),
       canvasLanesControllerProvider.overrideWith(EmptyLanesController.new),
@@ -91,5 +97,20 @@ void main() {
     c.read(canvasSelectionControllerProvider('c').notifier).clear();
     await tester.tap(find.text('from A (deleted)'));
     expect(c.read(canvasSelectionControllerProvider('c')), isEmpty);
+  });
+
+  testWidgets('IN-3.2 IN-4.4 中文界面：来源行写「首帧」和「来自 A · take 2」', (tester) async {
+    const one = CanvasNode(
+      id: 'one',
+      label: '',
+      type: CanvasNodeType.image,
+      role: NodeRole.result,
+      sourceNodeId: 'a',
+      typeConfig: {'image_url': 'one.png'},
+    );
+    await _pump(tester, _result, [one, _two], locale: const Locale('zh'));
+    expect(find.text('首帧'), findsOneWidget);
+    expect(find.text('来自 A · take 2'), findsOneWidget);
+    expect(find.text('起始帧'), findsNothing);
   });
 }

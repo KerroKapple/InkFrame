@@ -157,7 +157,7 @@ void main() {
     for (int i = 0; i < 6; i++) {
       await tester.pump();
     }
-    // 选中视频节点：检查器输入区会列出「起始帧 ← <超长图像名>」。
+    // 选中视频节点：检查器输入区会列出「首帧 ← <超长图像名>」。
     ProviderScope.containerOf(tester.element(find.byType(InkShell)))
         .read(canvasSelectionControllerProvider(canvasId).notifier)
         .select(videoId);
