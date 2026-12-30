@@ -25,6 +25,7 @@ import 'package:inkframe/core/models/cost_model.dart';
 import 'package:inkframe/core/models/provider_capabilities.dart' as caps;
 import 'package:inkframe/features/canvas/models/canvas_edge.dart';
 import 'package:inkframe/features/canvas/models/canvas_node.dart';
+import 'package:inkframe/features/canvas/models/commands/delete_nodes_command.dart';
 import 'package:inkframe/features/canvas/providers/canvas_edges_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_history_controller.dart';
 import 'package:inkframe/features/canvas/providers/canvas_nodes_controller.dart';
@@ -448,6 +449,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Source deleted'), findsOneWidget);
     expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(4));
+  });
+
+  testWidgets('IN-1.4 删除视频来源后输入行写「来源已删除」、连线仍在；撤销后回到「上游是视频」', (tester) async {
+    final targetId = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'image',
+      nodeRole: 'config',
+    );
+    final video = await nodeRepo.create(
+      canvasId: _kCanvasId,
+      type: 'video',
+      nodeRole: 'result',
+      typeConfig: {'video_url': 'videos/t.mp4'},
+    );
+    await edgeRepo.create(
+      canvasId: _kCanvasId,
+      sourceNodeId: video,
+      targetNodeId: targetId,
+      edgeType: 'data',
+    );
+    final target = CanvasNodeMapping.fromRow(nodeRepo.rows[targetId]!);
+    await pump(tester, target, _imageCaps, locale: const Locale('zh'));
+    expect(find.text('上游是视频'), findsOneWidget);
+
+    final c = containerOf(tester);
+    final history = c.read(canvasHistoryControllerProvider(_kCanvasId).notifier);
+    final nodes = c.read(canvasNodesControllerProvider(_kCanvasId).notifier);
+    final deletion = await nodes.removeNode(video);
+    history.record(DeleteNodesCommand([deletion!]));
+    await tester.pumpAndSettle();
+    expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(1));
+    expect(find.text('来源已删除'), findsOneWidget);
+    expect(find.text('上游是视频'), findsNothing);
+
+    expect((await history.undo()).status, CanvasUndoStatus.done);
+    await tester.pumpAndSettle();
+    expect(await edgeRepo.listByCanvas(_kCanvasId), hasLength(1));
+    expect(find.text('上游是视频'), findsOneWidget);
+    expect(find.text('来源已删除'), findsNothing);
   });
 
   testWidgets('尾帧按上次使用、节点保存和待写补丁切换', (tester) async {

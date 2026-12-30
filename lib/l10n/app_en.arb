@@ -13,7 +13,7 @@
   "errorInvalidParameter": "The provider rejected some generation settings. Adjust resolution, aspect ratio or duration and retry.",
   "errorUnresolvedInput": "Generate an image on the connected node or remove the connection.",
   "errorUnresolvedInputVideo": "The upstream card is a video, and this input needs an image. Connect an image or remove this connection.",
-  "errorUnresolvedInputDeleted": "The source was deleted. Undo the deletion or remove this connection.",
+  "errorUnresolvedInputDeleted": "The source was deleted. Remove this connection, or undo the deletion to get the card back.",
   "errorNetworkTimeout": "Network timed out. Please retry.",
   "errorNetworkOffline": "Couldn't reach the provider. Check your network connection, then retry.",
   "errorProviderServer": "The provider service is unavailable. Please retry.",

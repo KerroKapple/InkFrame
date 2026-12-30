@@ -192,13 +192,21 @@ class _World {
   Future<String> lane(String label, int sortOrder) =>
       lanes.create(canvasId: _cv, label: label, sortOrder: sortOrder);
 
-  Future<String> node(String? laneId, Offset at, {String role = 'config', String? sourceNodeId}) =>
+  Future<String> node(
+    String? laneId,
+    Offset at, {
+    String type = 'image',
+    String role = 'config',
+    String? sourceNodeId,
+    Map<String, Object?> typeConfig = const {},
+  }) =>
       nodes.create(
         canvasId: _cv,
-        type: 'image',
+        type: type,
         nodeRole: role,
         laneId: laneId,
         sourceNodeId: sourceNodeId,
+        typeConfig: typeConfig,
         positionX: at.dx,
         positionY: at.dy,
       );
@@ -593,6 +601,43 @@ void main() {
       expect(w.nodeRow(s.y)['deleted_at'], isNull);
       expect(w.laneState.map((l) => l.id), isNot(contains(s.ink)));
       expect(w.nodeState.map((n) => n.id).toSet(), <String>{s.x, s.y}, reason: '节点控制器已重载');
+    });
+
+    test('IN-1.4 删除泳道和内容：道内视频配置与视频产物连到道外的数据边保留，撤销只复原令牌里的边', () async {
+      final w = _World();
+      final lane = await w.lane('Ink', 0);
+      final config = await w.node(lane, Offset.zero, type: 'video');
+      final take = await w.node(
+        lane,
+        const Offset(300, 0),
+        type: 'video',
+        role: 'result',
+        sourceNodeId: config,
+        typeConfig: {'video_url': 'videos/t.mp4'},
+      );
+      final outside = await w.node(null, const Offset(0, 900));
+      final fromConfig = await w.edge(config, outside);
+      final fromTake = await w.edge(take, outside);
+      final incoming = await w.edge(outside, config);
+      final inner = await w.edge(config, take);
+      await w.load();
+
+      final token = await w.controller.deleteLaneWithContents(lane);
+      expect(token!.nodeIds, unorderedEquals([config, take]));
+      expect(token.edgeIds, unorderedEquals([incoming, inner]));
+      expect(w.edgeRow(fromConfig)['deleted_at'], isNull);
+      expect(w.edgeRow(fromTake)['deleted_at'], isNull);
+      expect(w.edgeRow(incoming)['deleted_at'], isNotNull);
+      expect(w.edgeRow(inner)['deleted_at'], isNotNull);
+
+      // 单独移除的输入不随泳道复原。
+      await w.edges.softDelete(fromTake);
+      await w.controller.restoreLaneContents(token);
+      expect(w.nodeState.map((n) => n.id), unorderedEquals([config, take, outside]));
+      expect(w.edgeRow(fromConfig)['deleted_at'], isNull);
+      expect(w.edgeRow(fromTake)['deleted_at'], isNotNull);
+      expect(w.edgeRow(incoming)['deleted_at'], isNull);
+      expect(w.edgeRow(inner)['deleted_at'], isNull);
     });
 
     test('一次 uow.run（顶层仓储无写入）', () async {

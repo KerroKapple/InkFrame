@@ -49,6 +49,18 @@ extension NodeInputGate on NodeInputs {
         inputReadFailed: loadError is InkError,
       );
 
+  /// 按入边顺序去重。模型能力未知时，不能断言它不用哪个输入口。
+  List<EdgeRole> get unusedRoles {
+    if (caps == null || rows.isEmpty) return const [];
+    return List.unmodifiable(<EdgeRole>{
+      for (final row in rows)
+        if (row.resolution case UnresolvedInput(reason: UnresolvedReason.slotNotUsed))
+          row.edge.role,
+    });
+  }
+
+  /// 提示词条用：任何一行是「此模型不使用」就提示——模型能力未知时也算，与检查器输入行同一口径。
+  /// 节点卡读 [unusedRoles]（能力未知不标），两处有意不同。
   bool get hasUnusedImage => rows
       .map((row) => row.resolution)
       .whereType<UnresolvedInput>()

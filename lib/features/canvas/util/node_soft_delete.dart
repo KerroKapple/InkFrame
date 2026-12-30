@@ -4,7 +4,7 @@ import '../../../core/interfaces/unit_of_work.dart';
 import '../models/canvas_node.dart';
 import 'create_menu_model.dart';
 
-/// 按删除前的画布判断哪些输入仍被使用。撤销令牌只记实际软删的边。
+/// 按删除前的画布保留存活目标的图片或视频输入。撤销令牌只记实际软删的边。
 Future<Map<String, List<String>>> softDeleteNodesWithEdges(
   RepositoryScope scope,
   Iterable<String> nodeIds,
@@ -18,15 +18,17 @@ Future<Map<String, List<String>>> softDeleteNodesWithEdges(
     final outgoing = await scope.edges.listOutgoing(id);
     final incoming = await scope.edges.listIncoming(id);
     final source = byId[id];
-    // 重复删除时来源可能已不在画布上，不能再删掉上次保留的输入。
-    late final imageSource = source == null || sourceCarriesImage(source, nodes);
+    // 重复删除时来源可能已不在画布上，仍保留上次留下的输入。
+    late final keepsInputs = source == null ||
+        source.type == CanvasNodeType.video ||
+        sourceCarriesImage(source, nodes);
     final mine = <String>[];
     for (final r in outgoing) {
       final target = r.reqId(EdgeCol.targetNodeId);
       if (r[EdgeCol.edgeType] == 'data' &&
           !deleting.contains(target) &&
           byId.containsKey(target) &&
-          imageSource) {
+          keepsInputs) {
         continue;
       }
       final eid = r.reqId(EdgeCol.id);

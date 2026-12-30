@@ -18,7 +18,7 @@
 // 叠一条进度条、状态行写「复制中 48%」，复制完状态行写「导入」、右侧写宽高；进度只订
 // mediaImportControllerProvider 里自己那一格。
 // config 节点（提示词条与节点文字稿）：正文（提示词 / 文本 / 镜头备注）贴图区顶部、最多三行，
-// 12/1.55 fg2；图区底部另起一行 10px fg5 摘要——video config 是「起始帧 ← X · 结束帧 ← Y ·
+// 12/1.55 fg2；图区底部另起一行 10px fg5 摘要——video config 是「首帧 ← X · 尾帧 ← Y ·
 // 运镜」，image config 是镜头语言摘要（设了才画）。以前 video 有入边时摘要会顶掉提示词，
 // 现在两样都画。画布缩到 kCompactCardScale（0.6）以下时正文与摘要都收起，只留居中的类型
 // 图标——那个缩放下几行小字糊成一团，谁也读不了。
@@ -69,6 +69,7 @@ import '../providers/node_drag_delta.dart';
 import '../util/camera_labels.dart';
 import '../util/lane_tint.dart';
 import '../util/take_status.dart';
+import 'inspector_rows.dart' show inspectorRoleLabel;
 import 'video_node_body.dart';
 
 /// 从出端口拖线的四个回调。坐标一律是指针的**全局**坐标——卡片不知道舞台的变换，换算归画布。
@@ -103,6 +104,7 @@ class NodeCard extends ConsumerStatefulWidget {
     required this.onTap,
     required this.onDragEnd,
     this.lane,
+    this.unusedInputRoles = const [],
     this.onStartLink,
     this.onDelete,
     this.isLinkSource = false,
@@ -113,6 +115,7 @@ class NodeCard extends ConsumerStatefulWidget {
   });
 
   final CanvasNode node;
+  final List<EdgeRole> unusedInputRoles;
 
   /// 所在泳道（Lanes 稿改动 3）：卡片底部一行 6px 色点 + 「继承 X」——跨道拖动改写 lane_id 时
   /// 用户能立刻看见风格变了。无道节点为 null，该行留空（高度照旧预留，卡片尺寸恒定）。
@@ -159,6 +162,8 @@ class NodeCard extends ConsumerStatefulWidget {
 
   /// config 卡图区底部摘要行的测试锚点。
   static const Key configSummaryKey = ValueKey<String>('node-card-config-summary');
+
+  static const Key inputUnusedKey = ValueKey<String>('node-card-input-unused');
 
   /// 缩小态居中类型图标的测试锚点。
   static const Key compactGlyphKey = ValueKey<String>('node-card-compact-glyph');
@@ -450,7 +455,11 @@ class _NodeCardState extends ConsumerState<NodeCard> {
                   height: 16,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: InkSpacing.s2),
-                    child: _StatusRow(node: node, take: take),
+                    child: _StatusRow(
+                      node: node,
+                      take: take,
+                      unusedInputRoles: widget.unusedInputRoles,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 5),
@@ -604,10 +613,14 @@ String _takeCaption(AppLocalizations l, ResultTakeStatus take) {
 }
 
 /// 状态行：左状态文字（进行中 accent，其余 fg4），右等宽 meta（provider id / camera / txt）。
+/// 配置卡连着已选模型不用的输入口（[unusedInputRoles] 非空）时，就绪 / 草稿两态换成 accent 的
+/// 「! 此模型不使用 · 首帧」，悬停看全文；这时标记先拿宽度、右侧模型名让位（放不下就省略）；
+/// 进行中 / 排队照常显示进度（IN-2.11）。
 /// [take] 非空（同源 ≥ 2 个 take）时，完成态的文字换成 take 文案（导入复制中 / 导入完成两支不动）。
 class _StatusRow extends ConsumerWidget {
-  const _StatusRow({required this.node, this.take});
+  const _StatusRow({required this.node, required this.unusedInputRoles, this.take});
   final CanvasNode node;
+  final List<EdgeRole> unusedInputRoles;
   final ResultTakeStatus? take;
 
   @override
@@ -624,6 +637,9 @@ class _StatusRow extends ConsumerWidget {
     final bool imported = node.isImported;
     final double? importProgress = imported ? _watchImportProgress(ref, node) : null;
     final bool importDone = imported && (node.imageUrl ?? node.videoUrl) != null;
+    final showUnused = !imported &&
+        unusedInputRoles.isNotEmpty &&
+        (s.kind == NodeStatusKind.ready || s.kind == NodeStatusKind.draft);
 
     final String status;
     final Color statusColor;
@@ -633,6 +649,13 @@ class _StatusRow extends ConsumerWidget {
     } else if (importDone) {
       status = l.nodeStatusImported;
       statusColor = colors.fg4;
+    } else if (showUnused) {
+      // 「此模型不使用」排在最前：放不下时省略的是后面的口名，这句总看得见。
+      status = [
+        l.inspectorInputUnused,
+        for (final role in unusedInputRoles) inspectorRoleLabel(l, role),
+      ].join(' · ');
+      statusColor = colors.accent;
     } else {
       final ResultTakeStatus? t = take;
       status = switch (s.kind) {
@@ -654,19 +677,59 @@ class _StatusRow extends ConsumerWidget {
             _ => (node.typeConfig['provider_id'] as String?) ?? '',
           };
 
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: Text(
-            status,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: typo.meta.copyWith(color: statusColor),
+    final label = Text(
+      status,
+      key: showUnused ? NodeCard.inputUnusedKey : null,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: typo.meta.copyWith(color: statusColor),
+    );
+    final metaStyle = typo.monoSmall.copyWith(color: colors.fg5);
+    if (!showUnused) {
+      return Row(
+        children: <Widget>[
+          Expanded(child: label),
+          const SizedBox(width: InkSpacing.sm),
+          Text(meta, style: metaStyle),
+        ],
+      );
+    }
+    // 标记先拿它要的宽度（最多整行），右侧模型名让位：放得下照常显示，放不下省略。
+    // 模型名若按全宽先排，长名字（stability-image-core、custom:…）会把标记挤成「此模…」。
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (constraints.maxWidth - InkSpacing.sm).clamp(0.0, constraints.maxWidth),
+            ),
+            child: Tooltip(
+              message: status,
+              excludeFromSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ExcludeSemantics(
+                    child: Text('!', style: typo.mono.copyWith(color: colors.accent)),
+                  ),
+                  const SizedBox(width: InkSpacing.xs),
+                  Flexible(child: label),
+                ],
+              ),
+            ),
           ),
-        ),
-        const SizedBox(width: InkSpacing.sm),
-        Text(meta, style: typo.monoSmall.copyWith(color: colors.fg5)),
-      ],
+          const SizedBox(width: InkSpacing.sm),
+          Expanded(
+            child: Text(
+              meta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: metaStyle,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -859,7 +922,7 @@ class _ConfigText extends StatelessWidget {
   }
 }
 
-/// video config：正文 = 提示词；底部摘要行 = 起始帧 ← X · 结束帧 ← Y · 运镜（稿）。
+/// video config：正文 = 提示词；底部摘要行 = 首帧 ← X · 尾帧 ← Y · 运镜（稿）。
 /// 以前有入边时摘要会顶掉提示词；现在两样都画，摘要只占底部一行。
 class _VideoConfigText extends ConsumerWidget {
   const _VideoConfigText({required this.node});

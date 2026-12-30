@@ -40,7 +40,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorUnresolvedInputDeleted =>
-      'The source was deleted. Undo the deletion or remove this connection.';
+      'The source was deleted. Remove this connection, or undo the deletion to get the card back.';
 
   @override
   String get errorNetworkTimeout => 'Network timed out. Please retry.';
