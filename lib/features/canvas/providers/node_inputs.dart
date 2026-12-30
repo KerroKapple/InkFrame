@@ -49,10 +49,17 @@ extension NodeInputGate on NodeInputs {
         inputReadFailed: loadError is InkError,
       );
 
-  bool get hasUnusedImage => rows
-      .map((row) => row.resolution)
-      .whereType<UnresolvedInput>()
-      .any((input) => input.reason == UnresolvedReason.slotNotUsed);
+  /// 按入边顺序去重。模型能力未知时，不能断言它不用哪个输入口。
+  List<EdgeRole> get unusedRoles {
+    if (caps == null || rows.isEmpty) return const [];
+    return List.unmodifiable(<EdgeRole>{
+      for (final row in rows)
+        if (row.resolution case UnresolvedInput(reason: UnresolvedReason.slotNotUsed))
+          row.edge.role,
+    });
+  }
+
+  bool get hasUnusedImage => unusedRoles.isNotEmpty;
 }
 
 final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(

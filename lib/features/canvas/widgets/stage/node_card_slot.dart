@@ -4,6 +4,7 @@
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +13,7 @@ import '../../../../core/interfaces/toast_service.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../../l10n/l10n_x.dart';
 import '../../../notifications/providers/toast_service_provider.dart';
+import '../../models/canvas_edge.dart';
 import '../../models/canvas_node.dart';
 import '../../models/commands/move_nodes_command.dart';
 import '../../models/style_lane.dart';
@@ -20,6 +22,7 @@ import '../../providers/canvas_nodes_controller.dart';
 import '../../providers/canvas_selection_controller.dart';
 import '../../providers/canvas_tool_mode.dart';
 import '../../providers/link_mode_controller.dart';
+import '../../providers/node_inputs.dart';
 import '../../util/canvas_snackbars.dart';
 import '../../util/canvas_zoom.dart';
 import '../../util/drop_placement.dart';
@@ -27,6 +30,19 @@ import '../../util/lane_geometry.dart';
 import '../create_node_menu.dart';
 import '../node_card.dart';
 import 'stage_pointer_layer.dart';
+
+/// 按内容和顺序比较，其他节点变化时不重建本卡。
+@immutable
+class _UnusedRoles {
+  _UnusedRoles(NodeInputs inputs) : roles = inputs.unusedRoles;
+  final List<EdgeRole> roles;
+
+  @override
+  bool operator ==(Object other) => other is _UnusedRoles && listEquals(roles, other.roles);
+
+  @override
+  int get hashCode => Object.hashAll(roles);
+}
 
 /// 单个节点卡片插槽：各自 watch 自己的选中/链接态——改选中只重建涉及的卡片，
 /// 不连带整个舞台层（丝滑核心）。端口占用（[hasInEdge] / [hasOutEdge]）由舞台层
@@ -221,6 +237,11 @@ class NodeCardSlot extends ConsumerWidget {
     );
     // 拖线期间的高亮与连线模式同一套样式：源卡片 = 起点，其余卡片 = 可连的目标。
     final String? activeSourceId = linkSourceId ?? wireSourceId;
+    final isMediaConfig = node.role == NodeRole.config &&
+        (node.type == CanvasNodeType.image || node.type == CanvasNodeType.video);
+    final unusedRoles = isMediaConfig
+        ? ref.watch(nodeInputsProvider(node).select(_UnusedRoles.new)).roles
+        : const <EdgeRole>[];
     // 右键单击（与空白处的右键同一做法）：只听原始指针事件、不进手势竞技场——卡片的单击 / 拖动不受影响；
     // 按住右键拖动不算。平移生效时舞台内容整层不收指针（StagePanGate），这里也就收不到，平移时不开菜单。
     return SecondaryClickDetector(
@@ -232,6 +253,7 @@ class NodeCardSlot extends ConsumerWidget {
       child: NodeCard(
         node: node,
         lane: lane,
+        unusedInputRoles: unusedRoles,
         selected: selected,
         onTap: onTap,
         // 泳道钉死模型：落点中心先经"原道锚定"映射到屏幕坐标判归属，再按"新道锚定"逆映射回世界坐标——

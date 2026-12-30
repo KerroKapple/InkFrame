@@ -8,7 +8,8 @@
 //   - 失败携带结构化 InspectorSubmitError，文案由 view 层映射 ARB
 //   - 自动保存失败独立发布到 inspectorAutoSaveStatusProvider（见下方注释）
 //   - 本地已改的 type_config 键值在发起写入时合进 inspectorPendingConfigProvider（inspector_pending_config.dart）：
-//     画布节点内存不随 saveConfig 刷新，提示词条估价靠它与检查器对上（W2 验收 #5）
+//     落盘前画布节点内存还是旧值，提示词条估价、节点卡的输入口判定靠它与检查器对上（W2 验收 #5）；
+//     保存成功后 adoptSavedConfig 把内存同步上来
 //
 // 同一节点的 type_config 写入（自动保存 + submit 的终稿）全部走一条串行链
 // _serialized：落库顺序 = 发起顺序，在途的旧 patch 盖不到终稿头上。
@@ -252,8 +253,8 @@ class InspectorSubmitController
       inspectorAutoSaveStatusProvider(configNodeId),
       (_, _) {},
     );
-    // 本地补丁的发布端同理挂在本控制器的生命周期上（见 inspector_pending_config.dart 头注）：控制器回收时
-    // 补丁随之清掉，有挂起写入时随控制器一起留下。
+    // 本地补丁的发布端同理挂在本控制器的生命周期上（见 inspector_pending_config.dart 头注）：有挂起写入时
+    // 随控制器一起留下；控制器回收、节点卡也不订了，才清掉。
     ref.listen<Map<String, Object?>>(
       inspectorPendingConfigProvider(configNodeId),
       (_, _) {},
@@ -416,7 +417,7 @@ class InspectorSubmitController
     }
   }
 
-  /// 补丁随选中切走而回收，画布内存不跟上的话，再选回来会读到旧模型并按它生成。
+  /// 保存成功后让画布内存跟上：补丁没人订阅时会回收，内存不跟上的话，再选回来会读到旧模型并按它生成。
   void _syncCanvasNode(Map<String, Object?> patch) {
     final canvasId = ref.read(currentCanvasIdProvider);
     if (canvasId == null || !ref.exists(canvasNodesControllerProvider(canvasId))) return;
