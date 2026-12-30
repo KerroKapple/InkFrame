@@ -203,6 +203,7 @@ class _FakeEdgeRepo implements EdgeRepository {
     rows.add({
       'id': id,
       'edge_type': edgeType,
+      'role': role,
       'source_node_id': sourceNodeId,
       'target_node_id': targetNodeId,
     });
@@ -992,11 +993,18 @@ void main() {
 
     CanvasNode nodeNow(String id) => nodesNow().firstWhere((n) => n.id == id);
 
-    Future<String> edge(String from, String to) => edgeRepo.create(
+    Future<String> edge(
+      String from,
+      String to, {
+      String edgeType = 'data',
+      String role = 'reference',
+    }) =>
+        edgeRepo.create(
           canvasId: canvasId,
           sourceNodeId: from,
           targetNodeId: to,
-          edgeType: 'data',
+          edgeType: edgeType,
+          role: role,
         );
 
     test('moveNodes 一个事务写全部位置 + lane_id，内存同步', () async {
@@ -1122,7 +1130,7 @@ void main() {
       expect(nodesNow().map((n) => n.id), <String>[d.id]);
     });
 
-    test('删除图片、文本和视频来源，只保留图片输入', () async {
+    test('IN-1.4 删除图片、文本和视频来源，保留图片和视频输入，只删文本输入', () async {
       final ctrl = await ready();
       final target = await ctrl.addNode(label: 'V', type: CanvasNodeType.video);
       final image = await ctrl.addNode(label: 'A', type: CanvasNodeType.image);
@@ -1142,8 +1150,48 @@ void main() {
       final clip = await edge(video.id, target.id);
 
       await ctrl.removeNodes({image.id, text.id, video.id, shot.id});
-      expect(edgeRepo.softDeleted, unorderedEquals([prompt, clip]));
-      expect(edgeRepo.rows.map((r) => r['id']), [kept, frame]);
+      expect(edgeRepo.softDeleted, [prompt]);
+      expect(edgeRepo.rows.map((r) => r['id']), [kept, frame, clip]);
+    });
+
+    test('IN-1.4 删除视频配置与视频产物：连到存活节点的数据出边保留且不进撤销令牌，restoreAll 不再写它，重删仍保留', () async {
+      final ctrl = await ready();
+      final target = await ctrl.addNode(label: 'Target', type: CanvasNodeType.video);
+      final vcfg = await ctrl.addNode(label: 'Video', type: CanvasNodeType.video);
+      final take = await ctrl.addNode(
+        label: 'Take',
+        type: CanvasNodeType.video,
+        role: NodeRole.result,
+        sourceNodeId: vcfg.id,
+        typeConfig: {'video_url': 'videos/t.mp4'},
+      );
+      final image = await ctrl.addNode(label: 'Image', type: CanvasNodeType.image);
+      final frame = await edge(vcfg.id, target.id, role: 'first_frame');
+      final reference = await edge(take.id, image.id);
+      final incoming = await edge(target.id, vcfg.id, edgeType: 'narrative');
+      final outgoing = await edge(vcfg.id, image.id, edgeType: 'narrative');
+      final ids = {vcfg.id, take.id};
+      final kept = {frame, reference};
+
+      final deletions = await ctrl.removeNodes(ids);
+      expect(nodesNow().map((n) => n.id), [target.id, image.id]);
+      expect(deletions.map((d) => d.node.id), [vcfg.id, take.id]);
+      expect(deletions.first.edgeIds, unorderedEquals([incoming, outgoing]));
+      expect(deletions.last.edgeIds, isEmpty);
+      expect(edgeRepo.softDeleted, unorderedEquals([incoming, outgoing]));
+      expect(edgeRepo.rows.map((r) => r['id']), [frame, reference]);
+
+      await ctrl.restoreAll(deletions);
+      expect(nodeNow(vcfg.id), vcfg);
+      expect(nodeNow(take.id), take);
+      expect(edgeRepo.restored, unorderedEquals([incoming, outgoing]));
+      expect(edgeRepo.rows.map((r) => r['id']), containsAll(kept));
+
+      final again = await ctrl.removeNodes(ids);
+      expect(again.map((d) => d.node.id), [vcfg.id, take.id]);
+      expect(again.expand((d) => d.edgeIds).where(kept.contains), isEmpty);
+      expect(edgeRepo.softDeleted.where(kept.contains), isEmpty);
+      expect(edgeRepo.rows.map((r) => r['id']), [frame, reference]);
     });
 
     test('removeNodes 两张互连：共享边只软删一次、只记进一个令牌', () async {

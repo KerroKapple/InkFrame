@@ -855,15 +855,82 @@ void main() {
       expect(snapshotSources().single, containsPair('resolved_result_id', 'take1'));
     });
 
-    test('IN-1.3 两端分别删除，任意顺序复原都只有原来的输入', () async {
-      final c = await canvasWithFirstFrame('take1');
+    void seedVideoSource() {
+      nodes.rows['B'] = {
+        'id': 'B',
+        'canvas_id': 'cvx',
+        'type': 'video',
+        'node_role': 'config',
+        'type_config': {'pinned_result_id': 'clipB'},
+      };
+      nodes.rows['clipB'] = {
+        'id': 'clipB',
+        'canvas_id': 'cvx',
+        'type': 'video',
+        'node_role': 'result',
+        'source_node_id': 'B',
+        'type_config': {'video_url': 'videos/b.mp4'},
+      };
+    }
+
+    for (final sourceId in ['B', 'clipB']) {
+      test('IN-1.4 删除视频来源（配置 / 产物）保留首帧连线，输入行标来源已删除并拦住提交；撤销回到删除前，重做再保留 ($sourceId)', () async {
+        seedVideoSource();
+        final c = await canvasWithFirstFrame(sourceId);
+        final history = c.read(canvasHistoryControllerProvider('cvx').notifier);
+        final target = c.read(nodeList).requireValue.singleWhere((n) => n.id == cfg);
+        final inputs = nodeInputsProvider(target);
+        final original = c.read(edgeList).requireValue.single;
+
+        Future<void> expectInput(UnresolvedReason reason) async {
+          expect(await c.read(edgeList.future), [original]);
+          expect(edges.deleted, isEmpty);
+          final row = c.read(inputs).rows.single;
+          expect(row.edge, original);
+          expect((row.resolution as UnresolvedInput).reason, reason);
+          if (reason == UnresolvedReason.sourceMissing) {
+            expect(row.source, isNull);
+          } else {
+            expect(row.source, c.read(nodeList).requireValue.singleWhere((n) => n.id == sourceId));
+          }
+        }
+
+        await expectInput(UnresolvedReason.video);
+        final deletion = await c.read(nodeList.notifier).removeNode(sourceId);
+        expect(deletion!.edgeIds, isEmpty);
+        history.record(DeleteNodesCommand([deletion]));
+
+        await expectInput(UnresolvedReason.sourceMissing);
+        expect(c.read(inputs).blockReason(promptEmpty: false, hasApiKey: true),
+            GenerateBlockReason.unresolvedInput);
+        await expectLater(
+          buildCtrl().submitFromConfigNode(cfg),
+          throwsA(isA<UnresolvedInputError>().having(
+            (e) => e.extra['reason'],
+            'reason',
+            'sourceMissing',
+          )),
+        );
+        expect(jobs.creates, isEmpty);
+        expect(nodes.creates, isEmpty);
+        expect(queue.lastTask, isNull);
+
+        expect((await history.undo()).status, CanvasUndoStatus.done);
+        await expectInput(UnresolvedReason.video);
+        expect((await history.redo()).status, CanvasUndoStatus.done);
+        await expectInput(UnresolvedReason.sourceMissing);
+      });
+    }
+
+    Future<void> checkRestoreOrders(String sourceId) async {
+      final c = await canvasWithFirstFrame(sourceId);
       final ctrl = c.read(nodeList.notifier);
       final original = c.read(edgeList).requireValue.single;
       for (final sourceFirst in [true, false]) {
         for (final restoreSourceFirst in [true, false]) {
-          final first = await ctrl.removeNode(sourceFirst ? 'take1' : cfg);
+          final first = await ctrl.removeNode(sourceFirst ? sourceId : cfg);
           expect(await c.read(edgeList.future), sourceFirst ? [original] : isEmpty);
-          final second = await ctrl.removeNode(sourceFirst ? cfg : 'take1');
+          final second = await ctrl.removeNode(sourceFirst ? cfg : sourceId);
           expect(await c.read(edgeList.future), isEmpty);
           final source = (sourceFirst ? first : second)!;
           final target = (sourceFirst ? second : first)!;
@@ -876,6 +943,13 @@ void main() {
           expect(await c.read(edgeList.future), [original]);
         }
       }
+    }
+
+    test('IN-1.3 两端分别删除，任意顺序复原都只有原来的输入', () => checkRestoreOrders('take1'));
+
+    test('IN-1.4 视频来源和目标分别删除，任意顺序复原都只有原来的输入', () async {
+      seedVideoSource();
+      await checkRestoreOrders('clipB');
     });
 
     test('IN-2.1 未存模型的首帧视频跳过文生视频模型', () async {

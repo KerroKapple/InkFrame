@@ -18,15 +18,15 @@ class _RecordingEdges extends Fake implements EdgeRepository {
 
   final List<String> log;
 
-  /// 边 id → (source, target)。
-  final Map<String, (String, String)> edges;
+  /// 边 id → (source, target, edgeType)。
+  final Map<String, (String, String, String)> edges;
   final Set<String> _deleted = <String>{};
 
-  List<Map<String, Object?>> _where(bool Function((String, String) e) test) =>
+  List<Map<String, Object?>> _where(bool Function((String, String, String) e) test) =>
       <Map<String, Object?>>[
-        for (final MapEntry<String, (String, String)> e in edges.entries)
+        for (final e in edges.entries)
           if (!_deleted.contains(e.key) && test(e.value))
-            {'id': e.key, 'target_node_id': e.value.$2, 'edge_type': 'narrative'},
+            {'id': e.key, 'target_node_id': e.value.$2, 'edge_type': e.value.$3},
       ];
 
   @override
@@ -72,12 +72,49 @@ void main() {
     log = <String>[];
     scope = FakeRepositoryScope(
       nodes: _RecordingNodes(log),
-      edges: _RecordingEdges(log, <String, (String, String)>{
-        'e_ab': ('a', 'b'), // a、b 共用
-        'e_xa': ('x', 'a'), // 只连 a
-        'e_by': ('b', 'y'), // 只连 b
-        'e_xy': ('x', 'y'), // 与 a、b 都无关
+      edges: _RecordingEdges(log, {
+        'e_ab': ('a', 'b', 'narrative'), // a、b 共用
+        'e_xa': ('x', 'a', 'narrative'), // 只连 a
+        'e_by': ('b', 'y', 'narrative'), // 只连 b
+        'e_xy': ('x', 'y', 'narrative'), // 与 a、b 都无关
       }),
+    );
+  });
+
+  test('IN-1.4 视频配置、视频产物和已缺失来源只保留连到存活目标的数据出边', () async {
+    final edges = _RecordingEdges(log, {
+      'frame': ('video', 'x', 'data'),
+      'reference': ('take', 'y', 'data'),
+      'kept': ('missing', 'x', 'data'),
+      'prompt': ('text', 'x', 'data'),
+      'story': ('video', 'y', 'narrative'),
+      'batch': ('video', 'a', 'data'),
+      'absent': ('take', 'outside', 'data'),
+    });
+    final planned = await softDeleteNodesWithEdges(
+      FakeRepositoryScope(nodes: _RecordingNodes(log), edges: edges),
+      ['video', 'take', 'text', 'missing', 'a'],
+      [
+        ...nodes,
+        const CanvasNode(id: 'video', label: 'Video', type: CanvasNodeType.video),
+        const CanvasNode(
+          id: 'take',
+          label: 'Take',
+          type: CanvasNodeType.video,
+          role: NodeRole.result,
+          sourceNodeId: 'video',
+          typeConfig: {'video_url': 'videos/t.mp4'},
+        ),
+        const CanvasNode(id: 'text', label: 'Text', type: CanvasNodeType.text),
+      ],
+    );
+
+    const deleted = ['prompt', 'story', 'batch', 'absent'];
+    expect(planned['video'], unorderedEquals(['story', 'batch']));
+    expect(planned.values.expand((ids) => ids), unorderedEquals(deleted));
+    expect(
+      log.where((l) => l.startsWith('edge:')),
+      unorderedEquals(deleted.map((id) => 'edge:$id')),
     );
   });
 

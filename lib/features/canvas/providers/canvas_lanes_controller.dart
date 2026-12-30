@@ -244,7 +244,7 @@ class CanvasLanesController
     });
   }
 
-  /// 道内节点按库里的归属删除，道外仍在用的图片输入保留。
+  /// 道内节点按库里的归属删除，道外仍在用的图片或视频输入保留。
   /// 提交后边控制器失效、等节点重载完，最后把道从 state 里拿掉。道不在 state 里 ⇒ null、不碰库。
   /// 事务失败 ⇒ state 原样、InkError 上抛。生成中任务的确认与取消在动作层，这里不管。
   Future<LaneContentsDeletion?> deleteLaneWithContents(String laneId) {
