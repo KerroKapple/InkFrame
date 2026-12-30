@@ -59,7 +59,12 @@ extension NodeInputGate on NodeInputs {
     });
   }
 
-  bool get hasUnusedImage => unusedRoles.isNotEmpty;
+  /// 提示词条用：任何一行是「此模型不使用」就提示——模型能力未知时也算，与检查器输入行同一口径。
+  /// 节点卡读 [unusedRoles]（能力未知不标），两处有意不同。
+  bool get hasUnusedImage => rows
+      .map((row) => row.resolution)
+      .whereType<UnresolvedInput>()
+      .any((input) => input.reason == UnresolvedReason.slotNotUsed);
 }
 
 final nodeInputsProvider = Provider.autoDispose.family<NodeInputs, CanvasNode>(

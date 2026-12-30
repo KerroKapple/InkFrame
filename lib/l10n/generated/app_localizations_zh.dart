@@ -33,7 +33,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get errorUnresolvedInputVideo => '上游是视频，这里要接图片：换成图片，或移除这条连线。';
 
   @override
-  String get errorUnresolvedInputDeleted => '来源已删除：撤销删除，或移除这条连线。';
+  String get errorUnresolvedInputDeleted => '来源已删除：移除这条连线，或撤销删除找回原来的卡。';
 
   @override
   String get errorNetworkTimeout => '网络超时，请稍后重试。';

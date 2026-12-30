@@ -86,7 +86,7 @@ void main() {
     final l = lookupAppLocalizations(_locale);
     final text = find.descendant(
       of: _card(canvas.video),
-      matching: find.text('${l.inspectorRoleFirstFrame} · ${l.inspectorInputUnused}'),
+      matching: find.text('${l.inspectorInputUnused} · ${l.inspectorRoleFirstFrame}'),
     );
     expect(tester.widget<Text>(text).style?.color, InkColors.dark().accent);
     expect(_marker(canvas.video), findsOneWidget);

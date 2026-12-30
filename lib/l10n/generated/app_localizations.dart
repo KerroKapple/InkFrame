@@ -149,7 +149,7 @@ abstract class AppLocalizations {
   /// No description provided for @errorUnresolvedInputDeleted.
   ///
   /// In en, this message translates to:
-  /// **'The source was deleted. Undo the deletion or remove this connection.'**
+  /// **'The source was deleted. Remove this connection, or undo the deletion to get the card back.'**
   String get errorUnresolvedInputDeleted;
 
   /// No description provided for @errorNetworkTimeout.

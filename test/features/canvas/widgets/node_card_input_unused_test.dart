@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkframe/core/di/file_resolver.dart';
@@ -24,6 +25,8 @@ Future<ProviderContainer> _pump(
   List<EdgeRole> roles = const [EdgeRole.reference],
   bool draft = false,
   bool compact = false,
+  String providerId = 'model',
+  Locale locale = const Locale('en'),
 }) async {
   await pumpInkApp(
     tester,
@@ -35,7 +38,7 @@ Future<ProviderContainer> _pump(
             label: 'A',
             type: CanvasNodeType.image,
             canvasId: 'c1',
-            typeConfig: {'provider_id': 'model', if (!draft) 'prompt': 'a cat'},
+            typeConfig: {'provider_id': providerId, if (!draft) 'prompt': 'a cat'},
           ),
           selected: false,
           onTap: () {},
@@ -48,6 +51,7 @@ Future<ProviderContainer> _pump(
       fileResolverServiceProvider.overrideWithValue(StubFileResolver()),
       if (compact) canvasCompactCardsProvider.overrideWith(_Compact.new),
     ],
+    locale: locale,
   );
   await tester.pumpAndSettle();
   return ProviderScope.containerOf(tester.element(find.byType(NodeCard)));
@@ -60,7 +64,7 @@ void main() {
   testWidgets('IN-2.11 状态行用强调色列出未使用的输入口，悬停显示全文', (tester) async {
     await _pump(tester, roles: [EdgeRole.lastFrame, EdgeRole.reference]);
     final message =
-        '${l.inspectorRoleLastFrame} · ${l.inspectorRoleReference} · ${l.inspectorInputUnused}';
+        '${l.inspectorInputUnused} · ${l.inspectorRoleLastFrame} · ${l.inspectorRoleReference}';
     final text = tester.widget<Text>(marker);
     expect(text.data, message);
     expect(text.style?.color, InkColors.dark().accent);
@@ -123,6 +127,25 @@ void main() {
     ));
     await tester.pump();
     expect(marker, findsOneWidget);
+  });
+
+  testWidgets('IN-2.11 模型名很长时让位给标记：「此模型不使用」排最前、整句看得见', (tester) async {
+    const longId = 'custom:openrouter-sdxl-turbo';
+    final zh = lookupAppLocalizations(const Locale('zh'));
+    await _pump(tester, providerId: longId, locale: const Locale('zh'));
+    expect(tester.widget<Text>(marker).data, startsWith(zh.inspectorInputUnused));
+    // 按实际渲染量：标记分到的宽度放得下整句「此模型不使用」。
+    final paragraph = tester.renderObject<RenderParagraph>(marker);
+    final phrase = TextPainter(
+      text: TextSpan(text: zh.inspectorInputUnused, style: (paragraph.text as TextSpan).style),
+      textDirection: paragraph.textDirection,
+      textScaler: paragraph.textScaler,
+      locale: paragraph.locale,
+      maxLines: 1,
+    )..layout();
+    addTearDown(phrase.dispose);
+    expect(paragraph.size.width, greaterThanOrEqualTo(phrase.width));
+    expect(find.text(longId), findsOneWidget);
   });
 
   testWidgets('IN-2.11 缩小后仍显示未使用标记', (tester) async {

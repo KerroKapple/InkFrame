@@ -1,7 +1,7 @@
 // inspectorPendingConfigProvider — 某个配置节点「检查器本地已改、可能还没落盘」的 type_config 补丁（按 nodeId 分族）。
 //
-// 为什么要有它（W2 验收 #5）：检查器改服务商 / 画质 / 批量 / 时长走 InspectorSubmitController 的防抖写链，
-// 落盘之前画布节点内存还是旧值；提示词条估价、节点卡的输入口判定读内存，就会和检查器对不上。把这份补丁做成
+// 为什么要有它（W2 验收 #5）：检查器改服务商 / 画质 / 批量 / 时长走 InspectorSubmitController.saveConfig
+// （立即写，排在同一条串行写链上；只有提示词 / 镜头备注 / 文本走防抖），写进库之前画布节点内存还是旧值；提示词条估价、节点卡的输入口判定读内存，就会和检查器对不上。把这份补丁做成
 // 可监听的状态，读的一方并进「已存 typeConfig + 补丁」——与检查器同一份。
 //
 // 唯一写入者是同 nodeId 的 [InspectorSubmitController]：saveConfig / 防抖排队 / submit 的终稿发起时合进来

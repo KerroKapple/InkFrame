@@ -614,7 +614,8 @@ String _takeCaption(AppLocalizations l, ResultTakeStatus take) {
 
 /// 状态行：左状态文字（进行中 accent，其余 fg4），右等宽 meta（provider id / camera / txt）。
 /// 配置卡连着已选模型不用的输入口（[unusedInputRoles] 非空）时，就绪 / 草稿两态换成 accent 的
-/// 「! 首帧 · 此模型不使用」，悬停看全文；进行中 / 排队照常显示进度（IN-2.11）。
+/// 「! 此模型不使用 · 首帧」，悬停看全文；这时标记先拿宽度、右侧模型名让位（放不下就省略）；
+/// 进行中 / 排队照常显示进度（IN-2.11）。
 /// [take] 非空（同源 ≥ 2 个 take）时，完成态的文字换成 take 文案（导入复制中 / 导入完成两支不动）。
 class _StatusRow extends ConsumerWidget {
   const _StatusRow({required this.node, required this.unusedInputRoles, this.take});
@@ -649,9 +650,10 @@ class _StatusRow extends ConsumerWidget {
       status = l.nodeStatusImported;
       statusColor = colors.fg4;
     } else if (showUnused) {
+      // 「此模型不使用」排在最前：放不下时省略的是后面的口名，这句总看得见。
       status = [
-        for (final role in unusedInputRoles) inspectorRoleLabel(l, role),
         l.inspectorInputUnused,
+        for (final role in unusedInputRoles) inspectorRoleLabel(l, role),
       ].join(' · ');
       statusColor = colors.accent;
     } else {
@@ -682,28 +684,52 @@ class _StatusRow extends ConsumerWidget {
       overflow: TextOverflow.ellipsis,
       style: typo.meta.copyWith(color: statusColor),
     );
-    return Row(
-      children: <Widget>[
-        Expanded(
-          child: showUnused
-              ? Tooltip(
-                  message: status,
-                  excludeFromSemantics: true,
-                  child: Row(
-                    children: [
-                      ExcludeSemantics(
-                        child: Text('!', style: typo.mono.copyWith(color: colors.accent)),
-                      ),
-                      const SizedBox(width: InkSpacing.xs),
-                      Expanded(child: label),
-                    ],
+    final metaStyle = typo.monoSmall.copyWith(color: colors.fg5);
+    if (!showUnused) {
+      return Row(
+        children: <Widget>[
+          Expanded(child: label),
+          const SizedBox(width: InkSpacing.sm),
+          Text(meta, style: metaStyle),
+        ],
+      );
+    }
+    // 标记先拿它要的宽度（最多整行），右侧模型名让位：放得下照常显示，放不下省略。
+    // 模型名若按全宽先排，长名字（stability-image-core、custom:…）会把标记挤成「此模…」。
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: <Widget>[
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (constraints.maxWidth - InkSpacing.sm).clamp(0.0, constraints.maxWidth),
+            ),
+            child: Tooltip(
+              message: status,
+              excludeFromSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  ExcludeSemantics(
+                    child: Text('!', style: typo.mono.copyWith(color: colors.accent)),
                   ),
-                )
-              : label,
-        ),
-        const SizedBox(width: InkSpacing.sm),
-        Text(meta, style: typo.monoSmall.copyWith(color: colors.fg5)),
-      ],
+                  const SizedBox(width: InkSpacing.xs),
+                  Flexible(child: label),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: InkSpacing.sm),
+          Expanded(
+            child: Text(
+              meta,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: metaStyle,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

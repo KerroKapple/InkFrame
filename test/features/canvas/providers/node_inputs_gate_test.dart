@@ -53,11 +53,11 @@ void main() {
     expect(inputs.inputBlockReason, isNull);
   });
 
-  test('IN-2.11 模型能力未知时不标记未使用的输入口', () {
+  test('IN-2.11 模型能力未知时卡片不标，提示词条照旧提示（与检查器输入行同口径）', () {
     final inputs = _inputs([
       _row('A', EdgeRole.firstFrame, UnresolvedReason.slotNotUsed),
     ], known: false);
     expect(inputs.unusedRoles, isEmpty);
-    expect(inputs.hasUnusedImage, isFalse);
+    expect(inputs.hasUnusedImage, isTrue);
   });
 }
